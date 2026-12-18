@@ -370,6 +370,10 @@ local function startOrEndShift(player)
     if player:GetAttribute("OnDuty") then
         player:SetAttribute("OnDuty", false)
         state.routeIndex = 1
+        state.evidenceCollected = false
+        state.evidenceReviewed = false
+        state.suspectResolved = false
+        state.trainingComplete = false
         player:SetAttribute("Objective", "Shift ended. Return to Dispatch when you are ready.")
         notify(player, "Your patrol shift has ended.")
         return
@@ -377,8 +381,12 @@ local function startOrEndShift(player)
 
     player:SetAttribute("OnDuty", true)
     state.routeIndex = 1
-    player:SetAttribute("Objective", "Route 1/3: check in at North Bridge.")
-    notify(player, "Dispatch assigned a three-stop patrol route. Follow the green markers.")
+    state.evidenceCollected = false
+    state.evidenceReviewed = false
+    state.suspectResolved = false
+    state.trainingComplete = false
+    player:SetAttribute("Objective", "Brief at Dispatch, then check in at North Bridge. Optional: review evidence and secure the incident.")
+    notify(player, "Dispatch assigned a three-stop patrol. Complete the briefing, follow green markers and respond to the incident.")
 end
 
 local function handleCheckpoint(player, routeIndex)
@@ -568,6 +576,74 @@ makePrompt(firstAid, "Restore Health", "First Aid Station", function(player)
         notify(player, "First aid complete. Health restored.")
     end
 end, 0.5, "FIRST AID • HEALTH STATION")
+
+local briefing = findMapPart("BriefingBoard")
+makePrompt(briefing, "Complete briefing", "Officer Training", function(player)
+    local state = sessions[player]
+    if not state or player:GetAttribute("OnDuty") ~= true then
+        notify(player, "Start your shift before completing the briefing.")
+        return
+    end
+    if state.trainingComplete then
+        notify(player, "You have already completed this shift's briefing.")
+        return
+    end
+    state.trainingComplete = true
+    addReward(player, 0, 25)
+    notify(player, "Briefing completed. +25 XP. Follow dispatch procedure and verify each stop.")
+end, 0.8, "OFFICER BRIEFING • REVIEW PROCEDURES")
+
+local evidenceCabinet = findMapPart("EvidenceCabinet1")
+makePrompt(evidenceCabinet, "Collect case evidence", "Evidence Room", function(player)
+    local state = sessions[player]
+    if not state or player:GetAttribute("OnDuty") ~= true then
+        notify(player, "Start your shift before collecting evidence.")
+        return
+    end
+    if state.evidenceCollected then
+        notify(player, "Evidence is already collected for this shift.")
+        return
+    end
+    state.evidenceCollected = true
+    local cash = addReward(player, 45, 20) or 45
+    notify(player, "Case evidence secured. +$" .. cash .. " and +20 XP.")
+end, 1, "EVIDENCE ROOM • COLLECT CASE FILE")
+
+local evidenceReview = findMapPart("EvidenceCabinet2")
+makePrompt(evidenceReview, "Log evidence", "Evidence Registry", function(player)
+    local state = sessions[player]
+    if not state or player:GetAttribute("OnDuty") ~= true then
+        notify(player, "Start your shift before logging evidence.")
+        return
+    end
+    if not state.evidenceCollected then
+        notify(player, "Collect the case file first.")
+        return
+    end
+    if state.evidenceReviewed then
+        notify(player, "This case file is already logged.")
+        return
+    end
+    state.evidenceReviewed = true
+    local cash = addReward(player, 45, 20) or 45
+    notify(player, "Evidence logged correctly. +$" .. cash .. " and +20 XP.")
+end, 1, "EVIDENCE REGISTRY • LOG CASE FILE")
+
+local detainPoint = findMapPart("SuspectDetainPoint")
+makePrompt(detainPoint, "Secure suspect", "Incident Scene", function(player)
+    local state = sessions[player]
+    if not state or player:GetAttribute("OnDuty") ~= true then
+        notify(player, "You must be on duty to respond to an incident.")
+        return
+    end
+    if state.suspectResolved then
+        notify(player, "This incident has already been resolved during your shift.")
+        return
+    end
+    state.suspectResolved = true
+    local cash = addReward(player, 125, 55) or 125
+    notify(player, "Incident resolved. Suspect secured without force. +$" .. cash .. " and +55 XP.")
+end, 1.2, "ACTIVE INCIDENT • SECURE SUSPECT")
 
 local dailyStand = findMapPart("DailyRewardStand")
 makePrompt(dailyStand, "Claim Daily Reward", "Daily Rewards", claimDailyReward, 0.8, "DAILY REWARD • $300 + 50 XP")
