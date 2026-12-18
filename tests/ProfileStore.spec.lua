@@ -117,7 +117,7 @@ do
         current.Cash += 225
         current.XP += 80
         current.Patrols += 1
-        current.ProcessedMissionRewards["mission-unique-001"] = 1700000000
+        current.ProcessedMissionRewards["mission-unique-001"] = os.time()
         return current, "REWARDED"
     end)
 
