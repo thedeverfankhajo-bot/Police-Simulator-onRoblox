@@ -7,6 +7,8 @@ ProfileStore.__index = ProfileStore
 
 local MAX_STAT = 1000000000
 local MAX_TIMESTAMP = 10000000000
+local MAX_PROCESSED_MISSIONS = 128
+local MISSION_REWARD_RETENTION_SECONDS = 30 * 24 * 60 * 60
 
 local function boundedInteger(value: any, defaultValue: number): number
     if type(value) ~= "number" or value ~= value or value == math.huge or value == -math.huge then
@@ -35,7 +37,8 @@ local function normalizeProfile(raw: any): {[string]: any}
         LastDailyClaim = 0,
         LastSupportCallAt = boundedTimestamp(raw.LastSupportCallAt, 0),
         ProcessedReceipts = {},
-        SchemaVersion = 3,
+        ProcessedMissionRewards = {},
+        SchemaVersion = 4,
         SessionLockExpiresAt = boundedTimestamp(raw.SessionLockExpiresAt, 0),
     }
 
@@ -52,6 +55,31 @@ local function normalizeProfile(raw: any): {[string]: any}
             end
         end
     end
+
+    local oldestRetainedReward = os.time() - MISSION_REWARD_RETENTION_SECONDS
+    local missionRewards: {[string]: number} = {}
+    if type(raw.ProcessedMissionRewards) == "table" then
+        for missionId, processedAt in pairs(raw.ProcessedMissionRewards) do
+            if type(missionId) == "string" and #missionId <= 64 and type(processedAt) == "number" then
+                local timestamp = boundedTimestamp(processedAt, 0)
+                if timestamp >= oldestRetainedReward then
+                    missionRewards[missionId] = timestamp
+                end
+            end
+        end
+    end
+
+    local rewardEntries = {}
+    for missionId, timestamp in pairs(missionRewards) do
+        table.insert(rewardEntries, {id = missionId, timestamp = timestamp})
+    end
+    table.sort(rewardEntries, function(a, b)
+        return a.timestamp < b.timestamp
+    end)
+    for index = 1, math.max(0, #rewardEntries - MAX_PROCESSED_MISSIONS) do
+        missionRewards[rewardEntries[index].id] = nil
+    end
+    profile.ProcessedMissionRewards = missionRewards
 
     profile.SessionLockOwner = type(raw.SessionLockOwner) == "string" and raw.SessionLockOwner or nil
     profile.SessionLockToken = type(raw.SessionLockToken) == "string" and raw.SessionLockToken or nil
