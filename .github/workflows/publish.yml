@@ -43,7 +43,6 @@ jobs:
           grep -q "PoliceCity" build/MetroPoliceCity.rbxlx
           grep -q "PoliceStationSpawn" build/MetroPoliceCity.rbxlx
           grep -q "PoliceHeadquarters" build/MetroPoliceCity.rbxlx
-          grep -q "Police Simulator" /dev/null && exit 1 || true
           echo "Static map and spawn point are present in the built place."
 
       - name: Upload place to Roblox
