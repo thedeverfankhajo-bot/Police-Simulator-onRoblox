@@ -6,12 +6,20 @@ local ProfileStore = {}
 ProfileStore.__index = ProfileStore
 
 local MAX_STAT = 1000000000
+local MAX_TIMESTAMP = 10000000000
 
 local function boundedInteger(value: any, defaultValue: number): number
     if type(value) ~= "number" or value ~= value or value == math.huge or value == -math.huge then
         return defaultValue
     end
     return math.clamp(math.floor(value), 0, MAX_STAT)
+end
+
+local function boundedTimestamp(value: any, defaultValue: number): number
+    if type(value) ~= "number" or value ~= value or value == math.huge or value == -math.huge then
+        return defaultValue
+    end
+    return math.clamp(math.floor(value), 0, MAX_TIMESTAMP)
 end
 
 local function normalizeProfile(raw: any): {[string]: any}
@@ -25,17 +33,17 @@ local function normalizeProfile(raw: any): {[string]: any}
         Patrols = boundedInteger(raw.Patrols, 0),
         RadioUpgrade = raw.RadioUpgrade == true,
         LastDailyClaim = 0,
-        LastSupportCallAt = boundedInteger(raw.LastSupportCallAt, 0),
+        LastSupportCallAt = boundedTimestamp(raw.LastSupportCallAt, 0),
         ProcessedReceipts = {},
         SchemaVersion = 3,
-        SessionLockExpiresAt = boundedInteger(raw.SessionLockExpiresAt, 0),
+        SessionLockExpiresAt = boundedTimestamp(raw.SessionLockExpiresAt, 0),
     }
 
     local legacyDailyClaim = raw.LastDailyClaim
     if type(legacyDailyClaim) ~= "number" then
         legacyDailyClaim = raw.DailyClaimAt
     end
-    profile.LastDailyClaim = boundedInteger(legacyDailyClaim, 0)
+    profile.LastDailyClaim = boundedTimestamp(legacyDailyClaim, 0)
 
     if type(raw.ProcessedReceipts) == "table" then
         for receiptId, processed in pairs(raw.ProcessedReceipts) do

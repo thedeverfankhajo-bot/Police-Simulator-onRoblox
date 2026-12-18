@@ -86,6 +86,9 @@ def main() -> None:
     require("profileStore:Load(player.UserId)" in server, "session-lock loader is not used")
     require("profileStore:Update" in server, "atomic profile updates are not used")
     require("SessionLockToken" in profile and "UpdateAsync" in profile, "session lock implementation is missing")
+    require("MAX_TIMESTAMP = 10000000000" in profile and "boundedTimestamp(raw.SessionLockExpiresAt" in profile, "timestamp bounds must support current Unix time")
+    require("profile.LastDailyClaim = boundedTimestamp" in profile, "daily-reward timestamps must not be clamped as currency")
+    require(server.count("local function waitForDataLock") == 1, "duplicate profile lock helper declaration")
     require("CooldownSeconds = 600" in mission, "support-call cooldown config is missing")
     require("Checkpoint11" in mission and "Checkpoint13" in mission, "patrol route config is incomplete")
 
