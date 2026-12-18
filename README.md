@@ -6,8 +6,8 @@ A mobile-first Roblox police roleplay and patrol simulator. The experience is de
 
 - Static city scene with a Police Headquarters, lobby, dispatch desk, interview/evidence areas, holding cells, equipment area, parking, roads, street lighting, trees, hospital, fire station, city hall, and display patrol cars.
 - A guaranteed headquarters SpawnLocation inside the map.
-- Three sequential patrol checkpoints, a community-assistance call, first aid, and a daily reward.
-- Server-authoritative dispatch, patrol progression, cash, XP, ranks, and in-game radio upgrade.
+- Three sequential patrol checkpoints, a community-assistance call, first aid, a daily reward, a shift briefing, evidence collection/logging, and a nonviolent incident-resolution objective.
+- Server-authoritative dispatch, patrol progression, cash, XP, ranks, in-game radio upgrade, briefing completion, evidence handling, and incident resolution.
 - Profile persistence with retry handling, safe session-only fallback when cloud storage is unavailable, and cloud-save status in the HUD.
 - Proximity interactions with server-side distance, life-state, cooldown, duty, and route-order checks.
 - A mobile HUD with stats, objectives, notices, profile-save state, and a store interface.
