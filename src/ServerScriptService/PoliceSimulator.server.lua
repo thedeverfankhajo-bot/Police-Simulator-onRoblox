@@ -53,13 +53,7 @@ local function waitForDataLock(player, timeout)
 end
 
 
-local function waitForDataLock(player, timeout)
-    local deadline = os.clock() + (timeout or 20)
-    while saving[player] and os.clock() < deadline do
-        task.wait(0.1)
-    end
-    return not saving[player]
-end
+
 
 local function getStats(player)
     local stats = player:FindFirstChild("leaderstats")
