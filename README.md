@@ -9,7 +9,9 @@ A mobile-first Roblox police roleplay and patrol simulator. The experience is de
 - Three sequential patrol checkpoints, a community-assistance call, first aid, a daily reward, a shift briefing, evidence collection/logging, and a nonviolent incident-resolution objective.
 - Server-authoritative dispatch, ordered patrol progression, cash, XP, ranks, in-game radio upgrade, briefing completion, evidence handling, and incident resolution.
 - Patrol cash/XP is paid only after all three route checkpoints are verified; ending a shift early cancels its completion payout.
-- Versioned profile persistence using atomic `UpdateAsync`, retry/backoff, cross-server session locks, idempotent purchase receipts, and safe session-only fallback when cloud loading fails.
+- Versioned profile persistence (schema v4) using atomic `UpdateAsync`, retry/backoff, cross-server session locks, idempotent purchase receipts and patrol payouts, and safe session-only fallback when cloud loading fails.
+- Profile mutations are serialized through one server-side operation lock; cash, XP, patrol count, daily rewards, support-call rewards, radio purchases, and developer-product receipts use the same atomic profile update path.
+- Automated Luau regression tests cover legacy profile migration, cross-server session locks, stale-session rejection, and idempotent reward retries after a simulated lost response.
 - Persisted daily-reward and community-call cooldowns; cloud save state is visible in the HUD.
 - Conservative Workspace Instance Streaming (64-stud minimum / 256-stud target radius) for the existing block-built city.
 - CI validates the Rojo manifest and key map interactions in addition to compiling Luau and producing the place artifact.
@@ -57,6 +59,10 @@ Create the items under Creator Dashboard → Monetization, copy each real ID, an
 - Complete the Roblox Content Maturity / IARC questionnaire accurately.
 - Create a proper game icon and thumbnails in Creator Dashboard.
 - Test the current release in the Roblox client on mobile before advertising or charging for access.
+
+## Automated validation
+
+The build workflow compiles all source and regression-test Luau files, validates the Rojo manifest and key city interactions, runs the ProfileStore transaction tests, builds `build/MetroPoliceCity.rbxlx`, verifies required map nodes, and uploads the `PoliceSimulator-place` artifact. These checks do not replace Roblox Studio multiplayer testing, live DataStore tests, or testing on actual low-end mobile devices.
 
 ## Important limitations
 
