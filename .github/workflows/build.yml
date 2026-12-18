@@ -55,6 +55,18 @@ jobs:
           grep -q "DailyRewardStand" build/MetroPoliceCity.rbxlx
           grep -q "SuspectDetainPoint" build/MetroPoliceCity.rbxlx
           grep -q "EvidenceCabinet1" build/MetroPoliceCity.rbxlx
+          grep -q "ShiftDesk" build/MetroPoliceCity.rbxlx
+          grep -q "Checkpoint11" build/MetroPoliceCity.rbxlx
+          grep -q "Checkpoint12" build/MetroPoliceCity.rbxlx
+          grep -q "Checkpoint13" build/MetroPoliceCity.rbxlx
+          grep -q "UpgradeLocker" build/MetroPoliceCity.rbxlx
+          grep -q "SupportCall" build/MetroPoliceCity.rbxlx
+          grep -q "FirstAidStation" build/MetroPoliceCity.rbxlx
+          grep -q "DailyRewardStand" build/MetroPoliceCity.rbxlx
+          grep -q "EvidenceCabinet2" build/MetroPoliceCity.rbxlx
+          grep -q "SuspectDetainPoint" build/MetroPoliceCity.rbxlx
+          grep -q "BriefingBoard" build/MetroPoliceCity.rbxlx
+          echo "Build: required mission interaction points verified."
           echo "Static city, headquarters, safe spawn, daily rewards and incident/evidence points are present."
 
       - name: Save build artifact
