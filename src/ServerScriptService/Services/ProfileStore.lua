@@ -87,12 +87,15 @@ local function normalizeProfile(raw: any): {[string]: any}
     return profile
 end
 
-function ProfileStore.new(dataStore: any, httpService: any, serverId: string, lockDuration: number?): any
+function ProfileStore.new(dataStore: any, httpService: any, serverId: string, lockDuration: number?, waitFn: any?): any
     local self = setmetatable({}, ProfileStore)
     self._dataStore = dataStore
     self._httpService = httpService
     self._serverId = serverId
     self._lockDuration = math.max(90, math.floor(lockDuration or 300))
+    self._wait = waitFn or function(seconds)
+        task.wait(seconds)
+    end
     return self
 end
 
@@ -113,7 +116,7 @@ function ProfileStore:_retry(callback: () -> any, attempts: number): (boolean, a
         end
         lastError = result
         if attempt < attempts then
-            task.wait(math.min(2 ^ (attempt - 1), 8) + math.random() * 0.5)
+            self._wait(math.min(2 ^ (attempt - 1), 8) + math.random() * 0.5)
         end
     end
     return false, lastError
@@ -158,7 +161,7 @@ function ProfileStore:Load(userId: number): (any?, string?, string?, any?)
             lastError = "Profile lock acquisition returned no owned profile"
         end
         if attempt < 5 then
-            task.wait(1 + math.random() * 1.5)
+            self._wait(1 + math.random() * 1.5)
         end
     end
 
