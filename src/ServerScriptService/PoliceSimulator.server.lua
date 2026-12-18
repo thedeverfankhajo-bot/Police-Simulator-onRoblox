@@ -1,143 +1,187 @@
--- Police Simulator starter world and patrol mission.
--- The map is generated at runtime so it can be built entirely from source files.
+-- Metro Police: City Patrol
+-- Server-authoritative missions, economy, and persistence.
+-- All rewards are awarded by the server after proximity, duty, order, and cooldown checks.
 
 local Players = game:GetService("Players")
-local Workspace = game:GetService("Workspace")
-local Lighting = game:GetService("Lighting")
+local DataStoreService = game:GetService("DataStoreService")
 
-local oldWorld = Workspace:FindFirstChild("GeneratedPoliceCity")
-if oldWorld then
-    oldWorld:Destroy()
+local DATASTORE_NAME = "MetroPolice_PlayerData_v1"
+local store = DataStoreService:GetDataStore(DATASTORE_NAME)
+local map = workspace:WaitForChild("PoliceCity", 30)
+local spawnLocation = workspace:WaitForChild("PoliceStationSpawn", 30)
+
+if not map then
+    error("PoliceCity map model is missing from Workspace.")
+end
+if not spawnLocation then
+    error("PoliceStationSpawn is missing from Workspace.")
 end
 
-local world = Instance.new("Folder")
-world.Name = "GeneratedPoliceCity"
-world.Parent = Workspace
-
-Lighting.ClockTime = 14
-Lighting.Brightness = 2
-Lighting.Ambient = Color3.fromRGB(125, 130, 145)
-Workspace.FallenPartsDestroyHeight = -80
-
-local function makePart(name, size, position, color, material, parent)
-    local part = Instance.new("Part")
-    part.Name = name
-    part.Size = size
-    part.Position = position
-    part.Anchored = true
-    part.TopSurface = Enum.SurfaceType.Smooth
-    part.BottomSurface = Enum.SurfaceType.Smooth
-    part.Color = color
-    part.Material = material or Enum.Material.Concrete
-    part.Parent = parent or world
-    return part
-end
-
-local concrete = Color3.fromRGB(155, 158, 163)
-local asphalt = Color3.fromRGB(48, 51, 58)
-local blue = Color3.fromRGB(24, 66, 115)
-local white = Color3.fromRGB(235, 239, 245)
-local glass = Color3.fromRGB(115, 177, 205)
-
--- Ground and main road.
-makePart("CityGround", Vector3.new(600, 2, 600), Vector3.new(0, -2, 0), Color3.fromRGB(79, 125, 75), Enum.Material.Grass)
-makePart("MainRoad", Vector3.new(48, 0.4, 560), Vector3.new(0, -0.75, 0), asphalt, Enum.Material.Asphalt)
-
-for z = -250, 250, 40 do
-    makePart("RoadLine", Vector3.new(1, 0.12, 18), Vector3.new(0, -0.48, z), Color3.fromRGB(245, 220, 95), Enum.Material.Neon)
-end
-
-makePart("WestSidewalk", Vector3.new(8, 0.6, 560), Vector3.new(-28, -0.45, 0), concrete)
-makePart("EastSidewalk", Vector3.new(8, 0.6, 560), Vector3.new(28, -0.45, 0), concrete)
-
--- Police station.
-makePart("StationMain", Vector3.new(58, 28, 48), Vector3.new(-82, 13, 0), blue)
-makePart("StationRoof", Vector3.new(62, 3, 52), Vector3.new(-82, 28.5, 0), Color3.fromRGB(35, 42, 52))
-makePart("StationEntrance", Vector3.new(14, 18, 2), Vector3.new(-82, 8, 25), Color3.fromRGB(17, 42, 70))
-makePart("StationDoor", Vector3.new(7, 12, 1), Vector3.new(-82, 6, 26.5), Color3.fromRGB(20, 25, 32), Enum.Material.Metal)
-
-for x = -103, -61, 21 do
-    makePart("StationWindow", Vector3.new(12, 8, 0.6), Vector3.new(x, 17, 24.5), glass, Enum.Material.Glass)
-end
-
-local sign = makePart("StationSign", Vector3.new(34, 6, 1), Vector3.new(-82, 25, 26), white, Enum.Material.SmoothPlastic)
-local signGui = Instance.new("SurfaceGui")
-signGui.Face = Enum.NormalId.Front
-signGui.Parent = sign
-local signText = Instance.new("TextLabel")
-signText.Size = UDim2.fromScale(1, 1)
-signText.BackgroundTransparency = 1
-signText.Text = "POLICE DEPARTMENT"
-signText.TextColor3 = blue
-signText.TextScaled = true
-signText.Font = Enum.Font.GothamBold
-signText.Parent = signGui
-
--- A small parking area and simple city blocks.
-makePart("StationParking", Vector3.new(72, 0.3, 48), Vector3.new(-82, -0.8, 55), asphalt, Enum.Material.Asphalt)
-for x = -108, -56, 13 do
-    makePart("ParkingLine", Vector3.new(0.35, 0.12, 18), Vector3.new(x, -0.58, 55), white, Enum.Material.Neon)
-end
-
-local buildings = {
-    {Vector3.new(62, 34, 42), Vector3.new(92, 16, -100), Color3.fromRGB(154, 111, 83)},
-    {Vector3.new(54, 46, 48), Vector3.new(-100, 22, -150), Color3.fromRGB(110, 125, 145)},
-    {Vector3.new(62, 28, 42), Vector3.new(95, 13, 115), Color3.fromRGB(167, 151, 117)},
-    {Vector3.new(48, 38, 48), Vector3.new(-100, 18, 150), Color3.fromRGB(123, 132, 145)}
+local ROUTE = {
+    {partName = "Checkpoint11", label = "North Bridge", reward = 60, xp = 25},
+    {partName = "Checkpoint12", label = "Central Boulevard", reward = 60, xp = 25},
+    {partName = "Checkpoint13", label = "South District", reward = 60, xp = 25},
 }
 
-for index, building in ipairs(buildings) do
-    makePart("CityBuilding" .. index, building[1], building[2], building[3])
-    makePart("BuildingRoof" .. index, Vector3.new(building[1].X + 2, 2, building[1].Z + 2), building[2] + Vector3.new(0, building[1].Y / 2 + 1, 0), Color3.fromRGB(45, 49, 56))
+local RANKS = {
+    {name = "Cadet", xp = 0},
+    {name = "Officer", xp = 150},
+    {name = "Senior Officer", xp = 400},
+    {name = "Sergeant", xp = 850},
+    {name = "Lieutenant", xp = 1500},
+    {name = "Captain", xp = 2600},
+    {name = "Chief", xp = 4200},
+}
+
+local sessions = {}
+local dataLoaded = {}
+local saving = {}
+local promptCooldowns = {}
+local supportCooldowns = {}
+
+local function findMapPart(name)
+    local found = map:FindFirstChild(name, true)
+    if found and found:IsA("BasePart") then
+        return found
+    end
+    warn("Missing map interaction part: " .. name)
+    return nil
 end
 
--- Spawn point in front of the station.
-local spawn = Instance.new("SpawnLocation")
-spawn.Name = "PoliceStationSpawn"
-spawn.Size = Vector3.new(10, 1, 10)
-spawn.Position = Vector3.new(-82, 0.2, 34)
-spawn.Anchored = true
-spawn.Neutral = true
-spawn.AllowTeamChangeOnTouch = false
-spawn.Color = Color3.fromRGB(70, 160, 95)
-spawn.Parent = world
+local function getStats(player)
+    local stats = player:FindFirstChild("leaderstats")
+    if not stats then return nil end
+    return {
+        Cash = stats:FindFirstChild("Cash"),
+        XP = stats:FindFirstChild("XP"),
+        Patrols = stats:FindFirstChild("Patrols"),
+        Rank = stats:FindFirstChild("Rank"),
+    }
+end
 
--- Patrol checkpoint mission.
-local checkpoint = makePart(
-    "PatrolCheckpoint",
-    Vector3.new(12, 1, 12),
-    Vector3.new(0, 0, 210),
-    Color3.fromRGB(50, 180, 95),
-    Enum.Material.Neon
-)
+local function updateRank(player)
+    local stats = getStats(player)
+    if not stats or not stats.XP or not stats.Rank then return end
+    local rankName = RANKS[1].name
+    for _, rank in ipairs(RANKS) do
+        if stats.XP.Value >= rank.xp then
+            rankName = rank.name
+        end
+    end
+    stats.Rank.Value = rankName
+    player:SetAttribute("Rank", rankName)
+end
 
-local prompt = Instance.new("ProximityPrompt")
-prompt.ActionText = "Complete patrol"
-prompt.ObjectText = "Patrol checkpoint"
-prompt.HoldDuration = 1
-prompt.MaxActivationDistance = 12
-prompt.RequiresLineOfSight = false
-prompt.Parent = checkpoint
+local function notify(player, message)
+    if not player or not player.Parent then return end
+    local token = (player:GetAttribute("NoticeToken") or 0) + 1
+    player:SetAttribute("NoticeToken", token)
+    player:SetAttribute("Notice", tostring(message))
+    task.delay(4, function()
+        if player.Parent and player:GetAttribute("NoticeToken") == token then
+            player:SetAttribute("Notice", "")
+        end
+    end)
+end
 
-local billboard = Instance.new("BillboardGui")
-billboard.Size = UDim2.fromOffset(220, 48)
-billboard.StudsOffset = Vector3.new(0, 5, 0)
-billboard.AlwaysOnTop = true
-billboard.Parent = checkpoint
+local function addReward(player, cash, xp)
+    local stats = getStats(player)
+    if not stats or not stats.Cash or not stats.XP then return end
+    stats.Cash.Value = math.clamp(stats.Cash.Value + math.floor(cash), 0, 1000000000)
+    stats.XP.Value = math.clamp(stats.XP.Value + math.floor(xp), 0, 1000000000)
+    updateRank(player)
+end
 
-local label = Instance.new("TextLabel")
-label.Size = UDim2.fromScale(1, 1)
-label.BackgroundColor3 = Color3.fromRGB(20, 35, 50)
-label.BackgroundTransparency = 0.15
-label.TextColor3 = white
-label.Text = "PATROL CHECKPOINT  •  +$100"
-label.TextScaled = true
-label.Font = Enum.Font.GothamBold
-label.Parent = billboard
+local function getRoot(player)
+    local character = player.Character
+    if not character then return nil end
+    return character:FindFirstChild("HumanoidRootPart")
+end
 
-local lastClaim = {}
+local function canUsePrompt(player, part, promptName)
+    if not player or not player.Parent or not part or not part.Parent then
+        return false
+    end
 
-Players.PlayerAdded:Connect(function(player)
+    local root = getRoot(player)
+    if not root then return false end
+
+    -- Do not trust client-side prompt settings or client-reported distances.
+    local distance = (root.Position - part.Position).Magnitude
+    if distance > 16 then
+        return false
+    end
+
+    local now = os.clock()
+    local key = tostring(player.UserId) .. ":" .. promptName
+    local lastUse = promptCooldowns[key] or 0
+    if now - lastUse < 1.2 then
+        return false
+    end
+    promptCooldowns[key] = now
+    return true
+end
+
+local function makePrompt(part, actionText, objectText, callback, holdDuration)
+    if not part then return end
+
+    local prompt = Instance.new("ProximityPrompt")
+    prompt.ActionText = actionText
+    prompt.ObjectText = objectText
+    prompt.HoldDuration = holdDuration or 0.7
+    prompt.MaxActivationDistance = 12
+    prompt.RequiresLineOfSight = false
+    prompt.KeyboardKeyCode = Enum.KeyCode.E
+    prompt.GamepadKeyCode = Enum.KeyCode.ButtonX
+    prompt.ClickablePrompt = true
+    prompt.Parent = part
+
+    prompt.Triggered:Connect(function(player)
+        if not canUsePrompt(player, part, part.Name) then
+            return
+        end
+        callback(player)
+    end)
+end
+
+local function savePlayer(player)
+    if not dataLoaded[player] or saving[player] then
+        return
+    end
+
+    local stats = getStats(player)
+    if not stats or not stats.Cash or not stats.XP or not stats.Patrols then
+        return
+    end
+
+    saving[player] = true
+    local payload = {
+        Cash = math.clamp(stats.Cash.Value, 0, 1000000000),
+        XP = math.clamp(stats.XP.Value, 0, 1000000000),
+        Patrols = math.clamp(stats.Patrols.Value, 0, 1000000000),
+        RadioUpgrade = player:GetAttribute("HasRadioUpgrade") == true,
+        SchemaVersion = 1,
+    }
+
+    local success, err = pcall(function()
+        store:UpdateAsync("Player_" .. player.UserId, function(_oldData)
+            return payload
+        end)
+    end)
+
+    if not success then
+        warn("Could not save data for user " .. player.UserId .. ": " .. tostring(err))
+    end
+    saving[player] = nil
+end
+
+local function loadPlayer(player)
+    player.RespawnLocation = spawnLocation
+    player:SetAttribute("OnDuty", false)
+    player:SetAttribute("Objective", "Report to the front desk to begin your first patrol.")
+    player:SetAttribute("Notice", "Welcome to Metro Police. Report for duty at the station.")
+    player:SetAttribute("HasRadioUpgrade", false)
+
     local leaderstats = Instance.new("Folder")
     leaderstats.Name = "leaderstats"
     leaderstats.Parent = player
@@ -147,36 +191,181 @@ Players.PlayerAdded:Connect(function(player)
     cash.Value = 500
     cash.Parent = leaderstats
 
+    local xp = Instance.new("IntValue")
+    xp.Name = "XP"
+    xp.Value = 0
+    xp.Parent = leaderstats
+
     local patrols = Instance.new("IntValue")
     patrols.Name = "Patrols"
     patrols.Value = 0
     patrols.Parent = leaderstats
+
+    local rank = Instance.new("StringValue")
+    rank.Name = "Rank"
+    rank.Value = "Cadet"
+    rank.Parent = leaderstats
+
+    local success, savedData = pcall(function()
+        return store:GetAsync("Player_" .. player.UserId)
+    end)
+
+    if success then
+        dataLoaded[player] = true
+        if type(savedData) == "table" then
+            if type(savedData.Cash) == "number" then cash.Value = math.clamp(math.floor(savedData.Cash), 0, 1000000000) end
+            if type(savedData.XP) == "number" then xp.Value = math.clamp(math.floor(savedData.XP), 0, 1000000000) end
+            if type(savedData.Patrols) == "number" then patrols.Value = math.clamp(math.floor(savedData.Patrols), 0, 1000000000) end
+            player:SetAttribute("HasRadioUpgrade", savedData.RadioUpgrade == true)
+        end
+    else
+        -- Keep the player in a playable session, but do not overwrite data when loading failed.
+        dataLoaded[player] = false
+        warn("Could not load data for user " .. player.UserId .. ": " .. tostring(savedData))
+        notify(player, "Cloud save unavailable. Your progress is session-only this time.")
+    end
+
+    updateRank(player)
+end
+
+local function startOrEndShift(player)
+    local state = sessions[player]
+    if not state then return end
+
+    if player:GetAttribute("OnDuty") then
+        player:SetAttribute("OnDuty", false)
+        state.routeIndex = 1
+        player:SetAttribute("Objective", "Shift ended. Return to the front desk when ready.")
+        notify(player, "Your patrol shift has ended.")
+        return
+    end
+
+    player:SetAttribute("OnDuty", true)
+    state.routeIndex = 1
+    player:SetAttribute("Objective", "Route 1/3: check in at the North Bridge marker.")
+    notify(player, "Dispatch assigned a three-stop patrol route. Follow the green markers.")
+end
+
+local function handleCheckpoint(player, routeIndex)
+    local state = sessions[player]
+    if not state then return end
+    if not player:GetAttribute("OnDuty") then
+        notify(player, "You must start a patrol shift at the station first.")
+        return
+    end
+    if state.routeIndex ~= routeIndex then
+        local expected = ROUTE[state.routeIndex]
+        notify(player, expected and ("Wrong stop. Head to " .. expected.label .. ".") or "Return to the station.")
+        return
+    end
+
+    local stop = ROUTE[routeIndex]
+    addReward(player, stop.reward, stop.xp)
+    notify(player, "+" .. stop.reward .. " cash and +" .. stop.xp .. " XP: " .. stop.label .. " checked in.")
+
+    state.routeIndex += 1
+    if state.routeIndex > #ROUTE then
+        local bonus = player:GetAttribute("HasRadioUpgrade") and 180 or 140
+        addReward(player, bonus, 65)
+        local stats = getStats(player)
+        if stats and stats.Patrols then
+            stats.Patrols.Value = math.clamp(stats.Patrols.Value + 1, 0, 1000000000)
+        end
+        player:SetAttribute("OnDuty", false)
+        state.routeIndex = 1
+        player:SetAttribute("Objective", "Patrol complete! Return to the station to start another shift.")
+        notify(player, "Full patrol completed! Bonus: +" .. bonus .. " cash and +65 XP.")
+    else
+        local nextStop = ROUTE[state.routeIndex]
+        player:SetAttribute("Objective", "Route " .. state.routeIndex .. "/3: check in at " .. nextStop.label .. ".")
+    end
+end
+
+local desk = findMapPart("ShiftDesk")
+makePrompt(desk, "Start / End Shift", "Dispatch Desk", startOrEndShift, 0.8)
+
+for index, stop in ipairs(ROUTE) do
+    local marker = findMapPart(stop.partName)
+    makePrompt(marker, "Check in", stop.label, function(player)
+        handleCheckpoint(player, index)
+    end, 1)
+end
+
+local locker = findMapPart("UpgradeLocker")
+makePrompt(locker, "Buy Radio Upgrade ($300)", "Equipment Locker", function(player)
+    if player:GetAttribute("HasRadioUpgrade") then
+        notify(player, "You already own the advanced radio.")
+        return
+    end
+    local stats = getStats(player)
+    if not stats or not stats.Cash then return end
+    if stats.Cash.Value < 300 then
+        notify(player, "You need $300 for the advanced radio.")
+        return
+    end
+    stats.Cash.Value -= 300
+    player:SetAttribute("HasRadioUpgrade", true)
+    notify(player, "Advanced radio purchased. Your next completed patrol earns a larger bonus.")
 end)
+
+local support = findMapPart("SupportCall")
+makePrompt(support, "Answer Call", "Community Assistance", function(player)
+    if not player:GetAttribute("OnDuty") then
+        notify(player, "Start your shift before responding to calls.")
+        return
+    end
+    local now = os.clock()
+    local last = supportCooldowns[player] or 0
+    if now - last < 180 then
+        notify(player, "Dispatch has no new community call yet. Try again later.")
+        return
+    end
+    supportCooldowns[player] = now
+    addReward(player, 80, 35)
+    notify(player, "Community assistance completed: +$80 and +35 XP.")
+end)
+
+local firstAid = findMapPart("FirstAidStation")
+makePrompt(firstAid, "Restore Health", "First Aid Station", function(player)
+    local character = player.Character
+    local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+    if humanoid and humanoid.Health > 0 then
+        humanoid.Health = humanoid.MaxHealth
+        notify(player, "First aid complete. Health restored.")
+    end
+end, 0.5)
+
+local function onPlayerAdded(player)
+    sessions[player] = {routeIndex = 1}
+    loadPlayer(player)
+end
+
+Players.PlayerAdded:Connect(onPlayerAdded)
+for _, player in ipairs(Players:GetPlayers()) do
+    task.spawn(onPlayerAdded, player)
+end
 
 Players.PlayerRemoving:Connect(function(player)
-    lastClaim[player.UserId] = nil
+    savePlayer(player)
+    sessions[player] = nil
+    dataLoaded[player] = nil
+    promptCooldowns[player] = nil
+    supportCooldowns[player] = nil
 end)
 
-prompt.Triggered:Connect(function(player)
-    local now = os.clock()
-    if lastClaim[player.UserId] and now - lastClaim[player.UserId] < 30 then
-        return
+task.spawn(function()
+    while true do
+        task.wait(120)
+        for _, player in ipairs(Players:GetPlayers()) do
+            task.spawn(savePlayer, player)
+        end
     end
-
-    local stats = player:FindFirstChild("leaderstats")
-    if not stats then
-        return
-    end
-
-    local cash = stats:FindFirstChild("Cash")
-    local patrols = stats:FindFirstChild("Patrols")
-    if not cash or not patrols then
-        return
-    end
-
-    lastClaim[player.UserId] = now
-    cash.Value += 100
-    patrols.Value += 1
 end)
 
-print("Police Simulator starter world loaded.")
+game:BindToClose(function()
+    for _, player in ipairs(Players:GetPlayers()) do
+        savePlayer(player)
+    end
+end)
+
+print("Metro Police City server initialized. Static map and secure patrol systems are ready.")
