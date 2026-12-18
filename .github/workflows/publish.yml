@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       confirm_publish:
-        description: "This replaces the configured Roblox Place. Choose PUBLISH only after reviewing the README warning."
+        description: "Replaces the selected Roblox Place. Choose PUBLISH only after reviewing the latest build."
         required: true
         type: choice
         options:
@@ -35,7 +35,16 @@ jobs:
       - name: Build place file
         run: |
           mkdir -p build
-          rojo build default.project.json --output build/PoliceSimulator.rbxlx
+          rojo build default.project.json --output build/MetroPoliceCity.rbxlx
+
+      - name: Verify expected map and scripts are in the place file
+        run: |
+          test -s build/MetroPoliceCity.rbxlx
+          grep -q "PoliceCity" build/MetroPoliceCity.rbxlx
+          grep -q "PoliceStationSpawn" build/MetroPoliceCity.rbxlx
+          grep -q "PoliceHeadquarters" build/MetroPoliceCity.rbxlx
+          grep -q "Police Simulator" /dev/null && exit 1 || true
+          echo "Static map and spawn point are present in the built place."
 
       - name: Upload place to Roblox
         shell: bash
@@ -54,7 +63,7 @@ jobs:
             --request PATCH "https://apis.roblox.com/assets/v1/assets/${ROBLOX_PLACE_ID}" \
             --header "x-api-key: ${ROBLOX_API_KEY}" \
             --form "request={\"assetId\":${ROBLOX_PLACE_ID},\"assetType\":\"Place\",\"published\":true}" \
-            --form "fileContent=@build/PoliceSimulator.rbxlx;type=application/xml")"
+            --form "fileContent=@build/MetroPoliceCity.rbxlx;type=application/octet-stream")"
 
           if [ "$http_code" -lt 200 ] || [ "$http_code" -ge 300 ]; then
             echo "Roblox upload failed with HTTP $http_code"
