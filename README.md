@@ -56,4 +56,4 @@ Create the items under Creator Dashboard → Monetization, copy each real ID, an
 
 ## Important limitations
 
-This repository currently delivers a stylized block-built starter city and a functional patrol progression loop. It is not yet a full-scale simulator: the displayed patrol cars are decorative and do not have driving physics; there is no NPC traffic, arrest system, multiplayer police/civilian roles, crime AI, or detailed mission cinematics. Those should be built and playtested in staged releases rather than advertised as already available.
+This repository currently delivers a stylized block-built starter city and a functional patrol progression loop. It is not yet a full-scale simulator: the displayed patrol cars are decorative and do not have driving physics; there is no NPC traffic, arrest system, multiplayer police/civilian roles, crime AI, or detailed mission cinematics. The incident scene is currently a static visual stand-in with a proximity interaction, not an AI-driven suspect system. Those larger systems should be built and playtested in staged releases rather than advertised as already available.
