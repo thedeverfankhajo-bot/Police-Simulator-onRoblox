@@ -5888,6 +5888,31 @@
               "Transparency": 0.3,
               "CanCollide": false
             }
+          },
+          "DailyRewardStand": {
+            "$className": "Part",
+            "$properties": {
+              "Anchored": true,
+              "Size": [
+                5,
+                5,
+                3
+              ],
+              "Position": [
+                -135,
+                3,
+                -4
+              ],
+              "Color": [
+                0.98,
+                0.72,
+                0.18
+              ],
+              "Material": "Neon",
+              "TopSurface": "Smooth",
+              "BottomSurface": "Smooth",
+              "CastShadow": true
+            }
           }
         },
         "StationParkingLot": {
@@ -15619,7 +15644,7 @@
           "Position": [
             -100,
             0.65,
-            78
+            -15
           ],
           "Color": [
             0.12,
@@ -15708,6 +15733,10 @@
           "Spread": 0.7
         }
       }
+    },
+    "ReplicatedStorage": {
+      "$className": "ReplicatedStorage",
+      "$path": "src/ReplicatedStorage"
     }
   }
 }
