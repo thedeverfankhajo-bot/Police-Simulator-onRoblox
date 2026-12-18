@@ -40,7 +40,8 @@ jobs:
           mkdir -p /tmp/luau
           unzip -q /tmp/luau-ubuntu.zip -d /tmp/luau
           test -f /tmp/luau/luau-compile
-          chmod +x /tmp/luau/luau-compile
+          test -f /tmp/luau/luau
+          chmod +x /tmp/luau/luau-compile /tmp/luau/luau
 
       - name: Compile-check every Luau script
         shell: bash
@@ -48,7 +49,15 @@ jobs:
           while IFS= read -r -d '' script; do
             echo "Checking $script"
             /tmp/luau/luau-compile "$script" >/dev/null
-          done < <(find src -type f -name '*.lua' -print0)
+          done < <(find src tests -type f -name '*.lua' -print0)
+
+      - name: Validate project manifest and interaction points
+        run: |
+          python3 -m json.tool default.project.json >/dev/null
+          python3 tools/validate_project.py
+
+      - name: Run persistence regression tests
+        run: /tmp/luau/luau tests/ProfileStore.spec.lua
 
       - name: Build place file
         run: |

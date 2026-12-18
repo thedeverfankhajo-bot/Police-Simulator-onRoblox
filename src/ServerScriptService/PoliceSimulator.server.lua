@@ -5,31 +5,26 @@ local Players = game:GetService("Players")
 local DataStoreService = game:GetService("DataStoreService")
 local MarketplaceService = game:GetService("MarketplaceService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local HttpService = game:GetService("HttpService")
 
 local Monetization = require(ReplicatedStorage:WaitForChild("MonetizationConfig"))
+local MissionConfig = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("MissionConfig"))
+local ProfileStore = require(script.Parent:WaitForChild("Services"):WaitForChild("ProfileStore"))
+
 local DATASTORE_NAME = "MetroPolice_PlayerData_v1"
 local store = DataStoreService:GetDataStore(DATASTORE_NAME)
+local serverSessionId = game.JobId ~= "" and game.JobId or HttpService:GenerateGUID(false)
+local profileStore = ProfileStore.new(store, HttpService, serverSessionId, MissionConfig.Profile.SessionLockSeconds)
+local normalizeProfile = ProfileStore.normalizeProfile
 
 local map = workspace:WaitForChild("PoliceCity", 30)
 local spawnLocation = workspace:WaitForChild("PoliceStationSpawn", 30)
 if not map then error("PoliceCity map is missing from Workspace") end
 if not spawnLocation then error("PoliceStationSpawn is missing from Workspace") end
 
-local ROUTE = {
-    {partName = "Checkpoint11", label = "North Bridge", reward = 60, xp = 25},
-    {partName = "Checkpoint12", label = "Central Boulevard", reward = 60, xp = 25},
-    {partName = "Checkpoint13", label = "South District", reward = 60, xp = 25},
-}
+local ROUTE = MissionConfig.Patrol.Route
+local RANKS = MissionConfig.Ranks
 
-local RANKS = {
-    {name = "Cadet", xp = 0},
-    {name = "Officer", xp = 150},
-    {name = "Senior Officer", xp = 400},
-    {name = "Sergeant", xp = 850},
-    {name = "Lieutenant", xp = 1500},
-    {name = "Captain", xp = 2600},
-    {name = "Chief", xp = 4200},
-}
 
 local PRODUCTS = {}
 if type(Monetization.DeveloperProducts) == "table" then
@@ -42,70 +37,36 @@ end
 local sessions = {}
 local dataLoaded = {}
 local saving = {}
+local profileLocks = {}
 local dailyClaimAt = {}
+local supportClaimAt = {}
 local promptCooldowns = {}
 local supportCooldowns = {}
 local vipPassId = type(Monetization.GamePasses) == "table" and tonumber(Monetization.GamePasses.VIP) or 0
 
-local function defaultProfile()
-    return {
-        Cash = 500,
-        XP = 0,
-        Patrols = 0,
-        RadioUpgrade = false,
-        LastDailyClaim = 0,
-        ProcessedReceipts = {},
-        SchemaVersion = 2,
-    }
-end
-
-local function normalizeProfile(raw)
-    local profile = defaultProfile()
-    if type(raw) ~= "table" then return profile end
-
-    if type(raw.Cash) == "number" and raw.Cash == raw.Cash then
-        profile.Cash = math.clamp(math.floor(raw.Cash), 0, 1000000000)
-    end
-    if type(raw.XP) == "number" and raw.XP == raw.XP then
-        profile.XP = math.clamp(math.floor(raw.XP), 0, 1000000000)
-    end
-    if type(raw.Patrols) == "number" and raw.Patrols == raw.Patrols then
-        profile.Patrols = math.clamp(math.floor(raw.Patrols), 0, 1000000000)
-    end
-    if type(raw.LastDailyClaim) == "number" and raw.LastDailyClaim == raw.LastDailyClaim then
-        profile.LastDailyClaim = math.max(0, math.floor(raw.LastDailyClaim))
-    elseif type(raw.DailyClaimAt) == "number" then
-        profile.LastDailyClaim = math.max(0, math.floor(raw.DailyClaimAt))
-    end
-
-    profile.RadioUpgrade = raw.RadioUpgrade == true
-    profile.ProcessedReceipts = type(raw.ProcessedReceipts) == "table" and raw.ProcessedReceipts or {}
-    profile.SchemaVersion = 2
-    return profile
-end
-
-local function retryDataStore(callback, attempts)
-    local lastError
-    for attempt = 1, (attempts or 4) do
-        local ok, result = pcall(callback)
-        if ok then
-            return true, result
+-- A profile operation lock is acquired and marked atomically before yielding.
+-- Waiting callers re-check after every yield, preventing two transactions from
+-- passing the old "wait until unlocked, then set the flag" race.
+local function acquireProfileOperation(player, timeout)
+    local deadline = os.clock() + math.max(0, timeout or 0)
+    while true do
+        if not saving[player] then
+            saving[player] = true
+            return true
         end
-        lastError = result
-        if attempt < (attempts or 4) then
-            task.wait(math.min(2 ^ (attempt - 1), 8) + math.random() * 0.35)
+        if os.clock() >= deadline then
+            return false
         end
-    end
-    return false, lastError
-end
-
-local function waitForDataLock(player, timeout)
-    local deadline = os.clock() + (timeout or 20)
-    while saving[player] and os.clock() < deadline do
         task.wait(0.1)
     end
-    return not saving[player]
 end
+
+local function releaseProfileOperation(player)
+    saving[player] = nil
+end
+
+
+
 
 local function getStats(player)
     local stats = player:FindFirstChild("leaderstats")
@@ -115,6 +76,21 @@ local function getStats(player)
         XP = stats:FindFirstChild("XP"),
         Patrols = stats:FindFirstChild("Patrols"),
         Rank = stats:FindFirstChild("Rank"),
+    }
+end
+
+local function captureProfileSnapshot(player)
+    local stats = getStats(player)
+    if not stats or not stats.Cash or not stats.XP or not stats.Patrols then
+        return nil
+    end
+    return {
+        Cash = math.clamp(stats.Cash.Value, 0, 1000000000),
+        XP = math.clamp(stats.XP.Value, 0, 1000000000),
+        Patrols = math.clamp(stats.Patrols.Value, 0, 1000000000),
+        RadioUpgrade = player:GetAttribute("HasRadioUpgrade") == true,
+        LastDailyClaim = dailyClaimAt[player] or 0,
+        LastSupportCallAt = supportClaimAt[player] or 0,
     }
 end
 
@@ -137,6 +113,7 @@ local function applyProfile(player, profile)
     if stats.Patrols then stats.Patrols.Value = profile.Patrols end
     player:SetAttribute("HasRadioUpgrade", profile.RadioUpgrade == true)
     dailyClaimAt[player] = profile.LastDailyClaim or 0
+    supportClaimAt[player] = profile.LastSupportCallAt or 0
     updateRank(player)
 end
 
@@ -152,14 +129,83 @@ local function notify(player, message)
     end)
 end
 
-local function addReward(player, cash, xp)
+local function updateProfileAtomically(player, transform, timeout)
+    if not dataLoaded[player] or not profileLocks[player] then
+        return nil, "UNAVAILABLE", nil
+    end
+    if not acquireProfileOperation(player, timeout or 0) then
+        return nil, "BUSY", nil
+    end
+
+    local profile, status, detail = profileStore:Update(
+        player.UserId,
+        profileLocks[player],
+        transform
+    )
+    releaseProfileOperation(player)
+
+    if profile then
+        applyProfile(player, normalizeProfile(profile))
+        player:SetAttribute("SaveStatus", "CLOUD")
+        return profile, status, detail
+    end
+
+    if status == "LOCK_LOST" then
+        dataLoaded[player] = false
+        player:SetAttribute("ProfileReady", false)
+        player:SetAttribute("SaveStatus", "LOCKED")
+        notify(player, "Your profile session moved to another server. Progression is paused to protect your saved data.")
+    elseif status ~= "BUSY" then
+        -- Never apply a stale cloud snapshot after a write failure. Keep this
+        -- session playable, but switch it to memory-only mode until rejoin.
+        dataLoaded[player] = false
+        player:SetAttribute("SaveStatus", "SESSION")
+        notify(player, "Cloud saving is unavailable. This session is temporary and will not overwrite your saved profile.")
+    end
+    return nil, status, detail
+end
+
+local function addReward(player, cash, xp, missionId, patrolIncrement)
     local stats = getStats(player)
-    if not stats or not stats.Cash or not stats.XP then return end
+    if not stats or not stats.Cash or not stats.XP then return nil end
 
     local multiplier = player:GetAttribute("HasVIP") == true and 1.2 or 1
     local awardedCash = math.floor(cash * multiplier)
+    local awardedXP = math.max(0, math.floor(xp))
+
+    if dataLoaded[player] and profileLocks[player] then
+        local profile, status = updateProfileAtomically(player, function(current)
+            if type(missionId) == "string" and current.ProcessedMissionRewards[missionId] then
+                return current, "DUPLICATE"
+            end
+
+            current.Cash = math.clamp(current.Cash + awardedCash, 0, 1000000000)
+            current.XP = math.clamp(current.XP + awardedXP, 0, 1000000000)
+            if patrolIncrement then
+                current.Patrols = math.clamp(current.Patrols + patrolIncrement, 0, 1000000000)
+            end
+            if type(missionId) == "string" then
+                current.ProcessedMissionRewards[missionId] = os.time()
+            end
+            return current, "REWARDED"
+        end, 22)
+
+        if profile then
+            return awardedCash
+        end
+        if status == "LOCK_LOST" or status == "BUSY" then
+            return nil
+        end
+        -- A write failure switches the session to memory-only mode before
+        -- this temporary reward is applied, so a stale cloud snapshot cannot
+        -- subsequently overwrite it.
+    end
+
     stats.Cash.Value = math.clamp(stats.Cash.Value + awardedCash, 0, 1000000000)
-    stats.XP.Value = math.clamp(stats.XP.Value + math.floor(xp), 0, 1000000000)
+    stats.XP.Value = math.clamp(stats.XP.Value + awardedXP, 0, 1000000000)
+    if patrolIncrement and stats.Patrols then
+        stats.Patrols.Value = math.clamp(stats.Patrols.Value + patrolIncrement, 0, 1000000000)
+    end
     updateRank(player)
     return awardedCash
 end
@@ -250,46 +296,48 @@ local function makePrompt(part, actionText, objectText, callback, holdDuration, 
     end)
 end
 
-local function savePlayer(player, waitForLock)
-    if not dataLoaded[player] then return false end
-    if saving[player] then
-        if not waitForLock or not waitForDataLock(player, 22) then return false end
+local function savePlayer(player, waitForLock, releaseLock)
+    if not dataLoaded[player] or not profileLocks[player] then return false end
+    local timeout = waitForLock == true and 22 or 0
+    if not acquireProfileOperation(player, timeout) then return false end
+
+    local snapshot = captureProfileSnapshot(player)
+    if not snapshot then
+        releaseProfileOperation(player)
+        return false
     end
 
-    local stats = getStats(player)
-    if not stats or not stats.Cash or not stats.XP or not stats.Patrols then return false end
+    local profile, status, detail = profileStore:Save(
+        player.UserId,
+        profileLocks[player],
+        snapshot,
+        releaseLock == true
+    )
+    releaseProfileOperation(player)
 
-    saving[player] = true
-    local payload = {
-        Cash = math.clamp(stats.Cash.Value, 0, 1000000000),
-        XP = math.clamp(stats.XP.Value, 0, 1000000000),
-        Patrols = math.clamp(stats.Patrols.Value, 0, 1000000000),
-        RadioUpgrade = player:GetAttribute("HasRadioUpgrade") == true,
-        LastDailyClaim = dailyClaimAt[player] or 0,
-    }
-
-    local success, result = retryDataStore(function()
-        return store:UpdateAsync("Player_" .. player.UserId, function(oldData)
-            local merged = normalizeProfile(oldData)
-            merged.Cash = payload.Cash
-            merged.XP = payload.XP
-            merged.Patrols = payload.Patrols
-            merged.RadioUpgrade = payload.RadioUpgrade
-            merged.LastDailyClaim = payload.LastDailyClaim
-            return merged
-        end)
-    end, 4)
-    saving[player] = nil
-
-    if success then
+    if profile then
+        if releaseLock == true then
+            profileLocks[player] = nil
+        end
         player:SetAttribute("SaveStatus", "CLOUD")
         return true
     end
 
-    warn("Save failed for " .. player.UserId .. ": " .. tostring(result))
+    if status == "LOCK_LOST" then
+        dataLoaded[player] = false
+        player:SetAttribute("ProfileReady", false)
+        player:SetAttribute("SaveStatus", "LOCKED")
+        notify(player, "Your profile session moved to another server. Progression is paused to protect your saved data.")
+        return false
+    end
+
+    warn("Save failed for " .. player.UserId .. ": " .. tostring(detail or status))
+    dataLoaded[player] = false
     player:SetAttribute("SaveStatus", "SESSION")
+    notify(player, "Cloud saving failed. This session is temporary; your last confirmed cloud save remains protected.")
     return false
 end
+
 
 local function createLeaderstats(player)
     local folder = Instance.new("Folder")
@@ -332,6 +380,7 @@ local function applyPasses(player)
 end
 
 local function loadPlayer(player)
+    if not player.Parent then return end
     player:SetAttribute("ProfileReady", false)
     player:SetAttribute("SaveStatus", "LOADING")
     player:SetAttribute("OnDuty", false)
@@ -341,22 +390,36 @@ local function loadPlayer(player)
     player.RespawnLocation = spawnLocation
     createLeaderstats(player)
 
-    local success, savedData = retryDataStore(function()
-        return store:GetAsync("Player_" .. player.UserId)
-    end, 4)
+    local profile, lockToken, loadStatus, loadDetail = profileStore:Load(player.UserId)
 
-    if success then
-        local profile = normalizeProfile(savedData)
+    if not player.Parent then
+        if profile and lockToken then
+            profileStore:Update(player.UserId, lockToken, function(current)
+                return current, "PLAYER_LEFT"
+            end, true)
+        end
+        return
+    end
+
+    if profile then
+        profileLocks[player] = lockToken
         dataLoaded[player] = true
         applyProfile(player, profile)
         player:SetAttribute("SaveStatus", "CLOUD")
+    elseif loadStatus == "BUSY" then
+        dataLoaded[player] = false
+        player:SetAttribute("SaveStatus", "LOCKED")
+        notify(player, "Your profile is already active on another server. Please rejoin after that session ends.")
+        player:Kick("Your Metro Police profile is active on another server. Please rejoin shortly.")
+        return
     else
-        -- Allow a session-only fallback, but never overwrite cloud data after a failed load.
+        -- A failed cloud load never creates a writable default profile.
         dataLoaded[player] = false
         dailyClaimAt[player] = 0
+        supportClaimAt[player] = 0
         player:SetAttribute("SaveStatus", "SESSION")
-        warn("Profile load failed for " .. player.UserId .. ": " .. tostring(savedData))
-        notify(player, "Cloud save is unavailable. This session will not save progress.")
+        warn("Profile load failed for " .. player.UserId .. ": " .. tostring(loadDetail or loadStatus))
+        notify(player, "Cloud save is unavailable. This session is temporary and will not overwrite cloud data.")
     end
 
     player:SetAttribute("ProfileReady", true)
@@ -369,29 +432,37 @@ local function startOrEndShift(player)
 
     if player:GetAttribute("OnDuty") then
         player:SetAttribute("OnDuty", false)
+        state.missionStatus = "ABANDONED"
         state.routeIndex = 1
         state.evidenceCollected = false
         state.evidenceReviewed = false
         state.suspectResolved = false
         state.trainingComplete = false
-        player:SetAttribute("Objective", "Shift ended. Return to Dispatch when you are ready.")
-        notify(player, "Your patrol shift has ended.")
+        state.supportCompleted = false
+        player:SetAttribute("Objective", "Shift ended early. Incomplete patrol routes do not receive the completion reward.")
+        notify(player, "Shift ended. The unfinished patrol was cancelled without a completion payout.")
         return
     end
 
-    player:SetAttribute("OnDuty", true)
+    state.missionId = HttpService:GenerateGUID(false)
+    state.missionStatus = "ACTIVE"
+    state.startedAt = os.time()
     state.routeIndex = 1
     state.evidenceCollected = false
     state.evidenceReviewed = false
     state.suspectResolved = false
     state.trainingComplete = false
-    player:SetAttribute("Objective", "Brief at Dispatch, then check in at North Bridge. Optional: review evidence and secure the incident.")
-    notify(player, "Dispatch assigned a three-stop patrol. Complete the briefing, follow green markers and respond to the incident.")
+    state.supportCompleted = false
+    state.rewardGranted = false
+
+    player:SetAttribute("OnDuty", true)
+    player:SetAttribute("Objective", "Dispatch briefing: complete the briefing, then check in at North Bridge. Finish all three route stops for the patrol payout.")
+    notify(player, "Dispatch assigned a three-stop patrol. Your route reward is paid only after all three stops are verified.")
 end
 
 local function handleCheckpoint(player, routeIndex)
     local state = sessions[player]
-    if not state or player:GetAttribute("OnDuty") ~= true then
+    if not state or player:GetAttribute("OnDuty") ~= true or state.missionStatus ~= "ACTIVE" then
         notify(player, "Start a patrol shift at Dispatch before checking in.")
         return
     end
@@ -402,19 +473,23 @@ local function handleCheckpoint(player, routeIndex)
     end
 
     local stop = ROUTE[routeIndex]
-    local cash = addReward(player, stop.reward, stop.xp) or stop.reward
-    notify(player, "+$" .. cash .. " and +" .. stop.xp .. " XP: " .. stop.label .. " verified.")
-
     state.routeIndex += 1
+
     if state.routeIndex > #ROUTE then
+        if state.rewardGranted == true then
+            notify(player, "Dispatch has already closed this patrol.")
+            return
+        end
+        local routeCash = 0
+        local routeXP = 0
+        for _, routeStop in ipairs(ROUTE) do
+            routeCash += routeStop.reward
+            routeXP += routeStop.xp
+        end
+
         local bonus = player:GetAttribute("HasRadioUpgrade") and 180 or 140
         local bonusXP = 65
-
-        -- Optional side objectives pay only when the player completes the full patrol.
-        -- This prevents farming rewards by starting/ending shifts at the station.
-        if state.trainingComplete then
-            bonusXP += 25
-        end
+        if state.trainingComplete then bonusXP += 25 end
         if state.evidenceCollected then
             bonus += 30
             bonusXP += 10
@@ -428,104 +503,90 @@ local function handleCheckpoint(player, routeIndex)
             bonusXP += 55
         end
 
-        local actualBonus = addReward(player, bonus, bonusXP) or bonus
-        local stats = getStats(player)
-        if stats and stats.Patrols then
-            stats.Patrols.Value = math.clamp(stats.Patrols.Value + 1, 0, 1000000000)
+        local totalCash = routeCash + bonus
+        local totalXP = routeXP + bonusXP
+        state.rewardGranted = true
+        local awardedCash = addReward(player, totalCash, totalXP, state.missionId, 1)
+        if not awardedCash then
+            state.rewardGranted = false
+            state.routeIndex = #ROUTE
+            state.missionStatus = "ACTIVE"
+            notify(player, "Dispatch could not confirm the patrol payout. Check in at the final stop again.")
+            return
         end
+        state.missionStatus = "COMPLETED"
+
         player:SetAttribute("OnDuty", false)
         state.routeIndex = 1
         player:SetAttribute("Objective", "Patrol complete! Report to Dispatch to start another shift.")
-        notify(player, "Patrol complete! Bonus: +$" .. actualBonus .. " and +" .. bonusXP .. " XP, including verified side objectives.")
-        task.spawn(savePlayer, player, true)
+        notify(player, "Patrol complete! +$" .. awardedCash .. " and +" .. totalXP .. " XP. All three stops and eligible side objectives were verified.")
     else
-        player:SetAttribute("Objective", "Route " .. state.routeIndex .. "/3: check in at " .. ROUTE[state.routeIndex].label .. ".")
+        player:SetAttribute("Objective", "Route " .. state.routeIndex .. "/3: check in at " .. ROUTE[state.routeIndex].label .. ". Completion reward is pending.")
+        notify(player, "Checkpoint " .. tostring(routeIndex) .. "/" .. tostring(#ROUTE) .. " verified: " .. stop.label .. ". Finish the route to receive the patrol reward.")
     end
 end
 
 local function claimDailyReward(player)
-    if not dataLoaded[player] then
-        notify(player, "Daily rewards require a working cloud profile. Try again later.")
-        return
-    end
-    if not waitForDataLock(player, 15) then
-        notify(player, "Your profile is busy saving. Try again shortly.")
+    if not dataLoaded[player] or not profileLocks[player] then
+        notify(player, "Daily rewards require an active cloud profile. Try again when cloud saving is available.")
         return
     end
 
     local now = os.time()
-    local lastClaim = dailyClaimAt[player] or 0
     local cooldown = 20 * 60 * 60
-    if now - lastClaim < cooldown then
-        local hours = math.ceil((cooldown - (now - lastClaim)) / 3600)
-        notify(player, "Daily reward already claimed. Come back in about " .. hours .. " hour(s).")
+    local profile, status, detail = updateProfileAtomically(player, function(current)
+        if now - current.LastDailyClaim < cooldown then
+            return current, "COOLDOWN"
+        end
+        current.LastDailyClaim = now
+        current.Cash = math.clamp(current.Cash + 300, 0, 1000000000)
+        current.XP = math.clamp(current.XP + 50, 0, 1000000000)
+        return current, "CLAIMED"
+    end, 15)
+
+    if not profile then
+        notify(player, "Daily reward could not be saved safely. Please try again.")
+        warn("Daily reward update failed for " .. player.UserId .. ": " .. tostring(detail or status))
         return
     end
 
-    saving[player] = true
-    local success, profile = retryDataStore(function()
-        return store:UpdateAsync("Player_" .. player.UserId, function(oldData)
-            local current = normalizeProfile(oldData)
-            if now - current.LastDailyClaim < cooldown then
-                return current
-            end
-            current.LastDailyClaim = now
-            current.Cash = math.clamp(current.Cash + 300, 0, 1000000000)
-            current.XP = math.clamp(current.XP + 50, 0, 1000000000)
-            return current
-        end)
-    end, 4)
-    saving[player] = nil
-
-    if not success or type(profile) ~= "table" then
-        notify(player, "Daily reward could not be saved. Please try again.")
-        return
-    end
-
-    if profile.LastDailyClaim == now then
-        dailyClaimAt[player] = now
-        applyProfile(player, normalizeProfile(profile))
+    if status == "CLAIMED" then
         notify(player, "Daily reward claimed: +$300 and +50 XP. Come back tomorrow!")
     else
-        dailyClaimAt[player] = profile.LastDailyClaim or lastClaim
-        notify(player, "Daily reward already claimed. Please return later.")
+        local remaining = math.max(0, cooldown - (now - (profile.LastDailyClaim or 0)))
+        local hours = math.max(1, math.ceil(remaining / 3600))
+        notify(player, "Daily reward already claimed. Return in about " .. hours .. " hour(s).")
     end
 end
 
--- Secure one-time developer product receipts. The receipt ID and the reward are written
--- to the same player profile in one UpdateAsync call, so retries cannot grant twice.
+-- One central, idempotent receipt handler. The receipt and grant commit atomically.
 MarketplaceService.ProcessReceipt = function(receiptInfo)
     local player = Players:GetPlayerByUserId(receiptInfo.PlayerId)
     local product = PRODUCTS[receiptInfo.ProductId]
-    if not player or not product or not dataLoaded[player] then
-        return Enum.ProductPurchaseDecision.NotProcessedYet
-    end
-    if not waitForDataLock(player, 20) then
+    if not player or not product or not dataLoaded[player] or not profileLocks[player] then
         return Enum.ProductPurchaseDecision.NotProcessedYet
     end
 
-    saving[player] = true
     local purchaseKey = tostring(receiptInfo.PurchaseId)
-    local success, profile = retryDataStore(function()
-        return store:UpdateAsync("Player_" .. player.UserId, function(oldData)
-            local current = normalizeProfile(oldData)
-            if current.ProcessedReceipts[purchaseKey] == true then
-                return current
-            end
-            current.Cash = math.clamp(current.Cash + product.cash, 0, 1000000000)
-            current.ProcessedReceipts[purchaseKey] = true
-            return current
-        end)
-    end, 4)
-    saving[player] = nil
+    local profile, status, detail = updateProfileAtomically(player, function(current)
+        if current.ProcessedReceipts[purchaseKey] == true then
+            return current, "DUPLICATE"
+        end
+        current.Cash = math.clamp(current.Cash + product.cash, 0, 1000000000)
+        current.ProcessedReceipts[purchaseKey] = true
+        return current, "GRANTED"
+    end, 20)
 
-    if not success or type(profile) ~= "table" or profile.ProcessedReceipts[purchaseKey] ~= true then
-        warn("Purchase receipt not yet processed for " .. receiptInfo.PlayerId)
+    if not profile or (status ~= "GRANTED" and status ~= "DUPLICATE") then
+        warn("Purchase receipt not yet processed for " .. receiptInfo.PlayerId .. ": " .. tostring(detail or status))
         return Enum.ProductPurchaseDecision.NotProcessedYet
     end
 
-    applyProfile(player, normalizeProfile(profile))
-    notify(player, "Purchase confirmed. +" .. product.cash .. " cash added to your account.")
+    if status == "GRANTED" then
+        notify(player, "Purchase confirmed. +" .. product.cash .. " cash added to your account.")
+    else
+        notify(player, "Purchase already processed. Your account is safe from duplicate grants.")
+    end
     return Enum.ProductPurchaseDecision.PurchaseGranted
 end
 
@@ -554,37 +615,105 @@ end
 
 local locker = findMapPart("UpgradeLocker")
 makePrompt(locker, "Buy Radio Upgrade ($300)", "Equipment Locker", function(player)
+    if dataLoaded[player] and profileLocks[player] then
+        local profile, status, detail = updateProfileAtomically(player, function(current)
+            if current.RadioUpgrade then
+                return current, "OWNED"
+            end
+            if current.Cash < 300 then
+                return current, "INSUFFICIENT"
+            end
+            current.Cash -= 300
+            current.RadioUpgrade = true
+            return current, "PURCHASED"
+        end, 20)
+
+        if not profile then
+            notify(player, "Radio purchase could not be saved safely. Please try again.")
+            warn("Radio upgrade update failed for " .. player.UserId .. ": " .. tostring(detail or status))
+        elseif status == "PURCHASED" then
+            notify(player, "Advanced radio purchased. Your final patrol bonus is increased.")
+        elseif status == "OWNED" then
+            notify(player, "You already own the advanced radio.")
+        else
+            notify(player, "You need $300 for the advanced radio.")
+        end
+        return
+    end
+
+    -- When cloud loading failed, allow only a clearly session-only purchase.
+    local stats = getStats(player)
+    if not stats or not stats.Cash then return end
     if player:GetAttribute("HasRadioUpgrade") then
         notify(player, "You already own the advanced radio.")
         return
     end
-    local stats = getStats(player)
-    if not stats or not stats.Cash then return end
     if stats.Cash.Value < 300 then
         notify(player, "You need $300 for the advanced radio.")
         return
     end
     stats.Cash.Value -= 300
     player:SetAttribute("HasRadioUpgrade", true)
-    notify(player, "Advanced radio purchased. Your final patrol bonus is increased.")
-    task.spawn(savePlayer, player, true)
+    notify(player, "Advanced radio purchased for this temporary session only.")
 end, 0.8, "EQUIPMENT • RADIO UPGRADE")
 
 local support = findMapPart("SupportCall")
 makePrompt(support, "Answer Call", "Community Assistance", function(player)
-    if player:GetAttribute("OnDuty") ~= true then
-        notify(player, "Start your shift before responding to community calls.")
+    local state = sessions[player]
+    if not state or player:GetAttribute("OnDuty") ~= true or state.missionStatus ~= "ACTIVE" then
+        notify(player, "Start an active patrol shift before responding to community calls.")
         return
     end
-    local now = os.clock()
-    local last = supportCooldowns[player] or 0
-    if now - last < 180 then
-        notify(player, "Dispatch has no new community call yet. Try again soon.")
+    if state.supportCompleted then
+        notify(player, "You have already completed the community call for this shift.")
         return
     end
-    supportCooldowns[player] = now
-    local cash = addReward(player, 80, 35) or 80
-    notify(player, "Community assistance completed: +$" .. cash .. " and +35 XP.")
+
+    local now = os.time()
+    local cooldown = MissionConfig.SupportCall.CooldownSeconds
+    if dataLoaded[player] and profileLocks[player] then
+        local supportOperationId = state.missionId
+        local cashReward = math.floor(MissionConfig.SupportCall.Cash * (player:GetAttribute("HasVIP") == true and 1.2 or 1))
+        local profile, status, detail = updateProfileAtomically(player, function(current)
+            if current.LastSupportCallId == supportOperationId then
+                return current, "CLAIMED"
+            end
+            if now - current.LastSupportCallAt < cooldown then
+                return current, "COOLDOWN"
+            end
+
+            current.LastSupportCallAt = now
+            current.LastSupportCallId = supportOperationId
+            current.Cash = math.clamp(current.Cash + cashReward, 0, 1000000000)
+            current.XP = math.clamp(current.XP + MissionConfig.SupportCall.XP, 0, 1000000000)
+            return current, "CLAIMED"
+        end, 15)
+
+        if not profile then
+            notify(player, "Community assistance could not be verified by Dispatch. No reward was issued.")
+            warn("Support call update failed for " .. player.UserId .. ": " .. tostring(detail or status))
+            return
+        end
+
+        if status == "CLAIMED" then
+            state.supportCompleted = true
+            notify(player, "Community assistance verified: +$" .. cashReward .. " and +" .. MissionConfig.SupportCall.XP .. " XP.")
+        else
+            local remaining = math.max(0, cooldown - (now - (profile.LastSupportCallAt or 0)))
+            notify(player, "Dispatch has no new community call. Try again in about " .. math.max(1, math.ceil(remaining / 60)) .. " minute(s).")
+        end
+    else
+        -- Temporary session-only play remains available during a cloud outage.
+        local last = supportCooldowns[player] or 0
+        if now - last < cooldown then
+            notify(player, "Dispatch has no new community call yet. Try again later.")
+            return
+        end
+        supportCooldowns[player] = now
+        state.supportCompleted = true
+        local awarded = addReward(player, MissionConfig.SupportCall.Cash, MissionConfig.SupportCall.XP) or MissionConfig.SupportCall.Cash
+        notify(player, "Temporary community call completed: +$" .. awarded .. " and +" .. MissionConfig.SupportCall.XP .. " XP. Cloud saving is unavailable.")
+    end
 end, 0.8, "COMMUNITY CALL • ASSIST RESIDENTS")
 
 local firstAid = findMapPart("FirstAidStation")
@@ -682,7 +811,13 @@ local function attachCharacterSafety(player)
 end
 
 local function onPlayerAdded(player)
-    sessions[player] = {routeIndex = 1}
+    if sessions[player] then return end
+    sessions[player] = {
+        routeIndex = 1,
+        missionStatus = "IDLE",
+        rewardGranted = false,
+        supportCompleted = false,
+    }
     attachCharacterSafety(player)
     task.spawn(loadPlayer, player)
 end
@@ -693,10 +828,12 @@ for _, player in ipairs(Players:GetPlayers()) do
 end
 
 Players.PlayerRemoving:Connect(function(player)
-    savePlayer(player, true)
+    savePlayer(player, true, true)
     sessions[player] = nil
     dataLoaded[player] = nil
+    profileLocks[player] = nil
     dailyClaimAt[player] = nil
+    supportClaimAt[player] = nil
     supportCooldowns[player] = nil
 
     local prefix = tostring(player.UserId) .. ":"
@@ -719,7 +856,7 @@ game:BindToClose(function()
     for _, player in ipairs(Players:GetPlayers()) do
         pending += 1
         task.spawn(function()
-            savePlayer(player, true)
+            savePlayer(player, true, true)
             pending -= 1
         end)
     end

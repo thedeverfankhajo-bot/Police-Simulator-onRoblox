@@ -7,7 +7,9 @@
       "$className": "Workspace",
       "$properties": {
         "Gravity": 196.2,
-        "StreamingEnabled": false
+        "StreamingEnabled": true,
+        "StreamingMinRadius": 64,
+        "StreamingTargetRadius": 256
       },
       "PoliceCity": {
         "$className": "Model",

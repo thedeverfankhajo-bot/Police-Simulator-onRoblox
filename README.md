@@ -7,8 +7,14 @@ A mobile-first Roblox police roleplay and patrol simulator. The experience is de
 - Static city scene with a Police Headquarters, lobby, dispatch desk, interview/evidence areas, holding cells, equipment area, parking, roads, street lighting, trees, hospital, fire station, city hall, and display patrol cars.
 - A guaranteed headquarters SpawnLocation inside the map.
 - Three sequential patrol checkpoints, a community-assistance call, first aid, a daily reward, a shift briefing, evidence collection/logging, and a nonviolent incident-resolution objective.
-- Server-authoritative dispatch, patrol progression, cash, XP, ranks, in-game radio upgrade, briefing completion, evidence handling, and incident resolution.
-- Profile persistence with retry handling, safe session-only fallback when cloud storage is unavailable, and cloud-save status in the HUD.
+- Server-authoritative dispatch, ordered patrol progression, cash, XP, ranks, in-game radio upgrade, briefing completion, evidence handling, and incident resolution.
+- Patrol cash/XP is paid only after all three route checkpoints are verified; ending a shift early cancels its completion payout.
+- Versioned profile persistence (schema v4) using atomic `UpdateAsync`, retry/backoff, cross-server session locks, idempotent purchase receipts and patrol payouts, and safe session-only fallback when cloud loading fails.
+- Profile mutations are serialized through one server-side operation lock; cash, XP, patrol count, daily rewards, support-call rewards, radio purchases, and developer-product receipts use the same atomic profile update path.
+- Automated Luau regression tests cover legacy profile migration, cross-server session locks, stale-session rejection, and idempotent reward retries after a simulated lost response.
+- Persisted daily-reward and community-call cooldowns; cloud save state is visible in the HUD.
+- Conservative Workspace Instance Streaming (64-stud minimum / 256-stud target radius) for the existing block-built city.
+- CI validates the Rojo manifest and key map interactions in addition to compiling Luau and producing the place artifact.
 - Proximity interactions with server-side distance, life-state, cooldown, duty, and route-order checks.
 - A mobile HUD with stats, objectives, notices, profile-save state, and a store interface.
 - Monetization integration points for a VIP Game Pass and two repeatable cash Developer Products.
@@ -54,6 +60,10 @@ Create the items under Creator Dashboard → Monetization, copy each real ID, an
 - Create a proper game icon and thumbnails in Creator Dashboard.
 - Test the current release in the Roblox client on mobile before advertising or charging for access.
 
+## Automated validation
+
+The build workflow compiles all source and regression-test Luau files, validates the Rojo manifest and key city interactions, runs the ProfileStore transaction tests, builds `build/MetroPoliceCity.rbxlx`, verifies required map nodes, and uploads the `PoliceSimulator-place` artifact. These checks do not replace Roblox Studio multiplayer testing, live DataStore tests, or testing on actual low-end mobile devices.
+
 ## Important limitations
 
-This repository currently delivers a stylized block-built starter city and a functional patrol progression loop. It is not yet a full-scale simulator: the displayed patrol cars are decorative and do not have driving physics; there is no NPC traffic, arrest system, multiplayer police/civilian roles, crime AI, or detailed mission cinematics. The incident scene is currently a static visual stand-in with a proximity interaction, not an AI-driven suspect system. Those larger systems should be built and playtested in staged releases rather than advertised as already available.
+This repository currently delivers a stylized block-built starter city and a server-validated patrol progression loop. The two displayed patrol cars remain decorative and do not yet have driving physics. There is no NPC traffic, autonomous civilian AI, player arrest/role system, or detailed incident simulation. The incident scene remains a static visual stand-in with a proximity interaction, not an AI-driven suspect. Instance Streaming has been enabled in the place manifest, but it still requires live Roblox client testing on representative low-end Android/iOS and PC hardware. These features must not be advertised as complete until implemented and playtested.
