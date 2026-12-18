@@ -50,6 +50,11 @@ jobs:
             /tmp/luau/luau-compile "$script" >/dev/null
           done < <(find src -type f -name '*.lua' -print0)
 
+      - name: Validate project manifest and interaction points
+        run: |
+          python3 -m json.tool default.project.json >/dev/null
+          python3 tools/validate_project.py
+
       - name: Build place file
         run: |
           mkdir -p build

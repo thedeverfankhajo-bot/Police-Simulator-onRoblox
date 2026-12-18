@@ -4,6 +4,7 @@
 local Players = game:GetService("Players")
 local MarketplaceService = game:GetService("MarketplaceService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local UserInputService = game:GetService("UserInputService")
 
 local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
@@ -65,12 +66,42 @@ local panel = Instance.new("Frame")
 panel.Name = "MainPanel"
 panel.AnchorPoint = Vector2.new(0.5, 0)
 panel.Position = UDim2.new(0.5, 0, 0, 8)
-panel.Size = UDim2.new(0.95, 0, 0, 182)
+panel.Size = UDim2.new(0.95, 0, 0, 190)
+local panelConstraint = Instance.new("UISizeConstraint")
+panelConstraint.MinSize = Vector2.new(260, 190)
+panelConstraint.MaxSize = Vector2.new(540, 190)
+panelConstraint.Parent = panel
 panel.BackgroundColor3 = COLORS.panel
 panel.BackgroundTransparency = 0.06
 panel.BorderSizePixel = 0
 panel.Parent = gui
 corner(panel, 14)
+
+local uiScale = Instance.new("UIScale")
+uiScale.Scale = 1
+uiScale.Parent = gui
+
+local viewportConnection: RBXScriptConnection? = nil
+local function refreshResponsiveScale()
+    local camera = workspace.CurrentCamera
+    if not camera then return end
+    uiScale.Scale = math.clamp(camera.ViewportSize.Y / 560, 0.82, 1)
+end
+
+local function bindCurrentCamera()
+    if viewportConnection then
+        viewportConnection:Disconnect()
+        viewportConnection = nil
+    end
+    local camera = workspace.CurrentCamera
+    if camera then
+        viewportConnection = camera:GetPropertyChangedSignal("ViewportSize"):Connect(refreshResponsiveScale)
+    end
+    refreshResponsiveScale()
+end
+
+workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(bindCurrentCamera)
+bindCurrentCamera()
 stroke(panel, Color3.fromRGB(74, 135, 190), 0.18)
 
 local header = Instance.new("Frame")
@@ -138,8 +169,11 @@ objective.TextWrapped = true
 objective.Parent = panel
 corner(objective, 8)
 
-local saveStatus = makeLabel(panel, "PROFILE • CONNECTING", UDim2.new(0, 12, 0, 159), UDim2.new(1, -24, 0, 14), 9, COLORS.muted, Enum.Font.GothamBold)
+local saveStatus = makeLabel(panel, "PROFILE • CONNECTING", UDim2.new(0, 12, 0, 157), UDim2.new(1, -24, 0, 14), 9, COLORS.muted, Enum.Font.GothamBold)
 saveStatus.TextXAlignment = Enum.TextXAlignment.Left
+
+local controlHint = makeLabel(panel, "CONTROLS • E / X / TOUCH", UDim2.new(0, 12, 0, 173), UDim2.new(1, -24, 0, 11), 8, COLORS.muted, Enum.Font.GothamMedium)
+controlHint.TextXAlignment = Enum.TextXAlignment.Left
 
 local shopToggle = Instance.new("TextButton")
 shopToggle.Name = "ShopToggle"
@@ -161,6 +195,10 @@ shopPanel.Name = "StorePanel"
 shopPanel.AnchorPoint = Vector2.new(0.5, 0)
 shopPanel.Position = UDim2.new(0.5, 0, 0, 238)
 shopPanel.Size = UDim2.new(0.93, 0, 0, 244)
+local shopConstraint = Instance.new("UISizeConstraint")
+shopConstraint.MinSize = Vector2.new(260, 244)
+shopConstraint.MaxSize = Vector2.new(460, 244)
+shopConstraint.Parent = shopPanel
 shopPanel.BackgroundColor3 = COLORS.panel
 shopPanel.BackgroundTransparency = 0.04
 shopPanel.BorderSizePixel = 0
@@ -255,6 +293,17 @@ local function updateStats()
     if rank then rankValue.Text = rank.Value end
 end
 
+local function updateControlHint()
+    local lastInput = UserInputService:GetLastInputType()
+    if string.find(lastInput.Name, "Gamepad") then
+        controlHint.Text = "CONTROLS • GAMEPAD: X / ANALOG"
+    elseif lastInput == Enum.UserInputType.Touch or (UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled) then
+        controlHint.Text = "CONTROLS • TAP PROMPTS"
+    else
+        controlHint.Text = "CONTROLS • E TO INTERACT"
+    end
+end
+
 local function updateDuty()
     if player:GetAttribute("OnDuty") == true then
         status.Text = "● ON DUTY  |  PATROL ACTIVE"
@@ -283,6 +332,9 @@ local function updateSaveStatus()
     elseif statusText == "LOADING" then
         saveStatus.Text = "PROFILE • LOADING"
         saveStatus.TextColor3 = COLORS.muted
+    elseif statusText == "LOCKED" then
+        saveStatus.Text = "PROFILE • LOCKED — REJOIN REQUIRED"
+        saveStatus.TextColor3 = COLORS.gold
     end
 end
 
@@ -319,11 +371,13 @@ shopToggle.Activated:Connect(function()
 end)
 
 task.spawn(connectStats)
+UserInputService.LastInputTypeChanged:Connect(updateControlHint)
 player:GetAttributeChangedSignal("OnDuty"):Connect(updateDuty)
 player:GetAttributeChangedSignal("Objective"):Connect(updateObjective)
 player:GetAttributeChangedSignal("SaveStatus"):Connect(updateSaveStatus)
 player:GetAttributeChangedSignal("Notice"):Connect(updateNotice)
 
+updateControlHint()
 updateDuty()
 updateObjective()
 updateSaveStatus()
