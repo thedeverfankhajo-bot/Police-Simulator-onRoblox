@@ -1,41 +1,59 @@
 # Metro Police: City Patrol
 
-A mobile-friendly Roblox police roleplay / patrol simulator built from source with Rojo and published through GitHub Actions.
+A mobile-first Roblox police roleplay and patrol simulator. The experience is developed from text source files with Rojo and built by GitHub Actions.
 
-## Current game features
+## Current project scope
 
-- City map with a police headquarters, lobby, interview room, evidence area, holding cells, equipment room, hospital, fire station, city hall, parking lot, roads, street lights, trees, and parked patrol cars.
-- Three ordered patrol checkpoints and a community-assistance side call.
-- Dispatch desk to start and end shifts.
-- Server-owned cash, XP, ranks, patrol count, and an equipment upgrade.
-- DataStore-backed progression with safe load/save handling.
-- Mobile-friendly HUD and native ProximityPrompt touch interactions.
-- Server-side distance, duty-state, route-order, and cooldown validation. Clients never choose their own rewards.
-- Lighting, atmosphere, bloom, color grading, and sun rays.
+- Static city scene with a Police Headquarters, lobby, dispatch desk, interview/evidence areas, holding cells, equipment area, parking, roads, street lighting, trees, hospital, fire station, city hall, and display patrol cars.
+- A guaranteed headquarters SpawnLocation inside the map.
+- Three sequential patrol checkpoints, a community-assistance call, first aid, and a daily reward.
+- Server-authoritative dispatch, patrol progression, cash, XP, ranks, and in-game radio upgrade.
+- Profile persistence with retry handling, safe session-only fallback when cloud storage is unavailable, and cloud-save status in the HUD.
+- Proximity interactions with server-side distance, life-state, cooldown, duty, and route-order checks.
+- A mobile HUD with stats, objectives, notices, profile-save state, and a store interface.
+- Monetization integration points for a VIP Game Pass and two repeatable cash Developer Products.
+- Developer Product receipts are processed server-side with receipt IDs recorded in the player's profile to prevent duplicate grants.
+- Lighting, atmosphere, bloom, color correction, and sun rays.
 
-## Roblox IDs
+## Roblox identifiers
 
 - Universe ID: `10739112529`
 - Start Place ID: `123199887098670`
 
-## Build and publish
+## Android-first development
 
-Pushing to `main` builds a `.rbxlx` artifact. It does not automatically publish it to Roblox. Publishing is a separate manual workflow requiring `ROBLOX_API_KEY`.
+Edit Lua files in GitHub's mobile website. Commit changes to `main`; GitHub Actions compiles the Luau scripts, builds `MetroPoliceCity.rbxlx`, verifies the static map/spawn, and saves a downloadable artifact.
 
-The API key must be created under your Roblox user account with access to this universe and only the `universe:publish` operation for place publishing. Store it in GitHub repository Secrets as `ROBLOX_API_KEY`. Never commit the key.
+## Publishing
 
-Open Actions → **Publish to Roblox** → Run workflow → choose `PUBLISH` only after reviewing the changes. The workflow updates the configured Start Place.
+Pushing to `main` runs the build only. It does not publish automatically to the live Roblox place.
 
-## First-time access and game name
+To publish a reviewed build:
 
-Publishing a place file does not rename the Experience or make it public automatically.
+1. Open Actions → **Publish to Roblox** → Run workflow.
+2. Choose `PUBLISH` only after reviewing the current files. This replaces the configured Start Place.
+3. The workflow builds the place, checks for the static map and safe spawn, uploads it to Roblox Open Cloud, and waits for Roblox to confirm the new revision.
 
-To rename it, open Creator Dashboard → this Experience → **Configure / Basic Info** and edit the Experience Name and Description. The initial name is managed as Experience metadata, separately from the Place file.
+The repository secret `ROBLOX_API_KEY` must hold an API key created under the owner's Roblox user account with only the required `universe:publish` permission for Universe `10739112529`. Never put that key in source code.
 
-To let everyone play, open Creator Dashboard → this Experience → **Audience / Permissions** (or **Publish Settings → Manage Audience**) and set the audience to Public after completing Roblox's eligibility and content requirements. Roblox defaults new experiences to private or playtest-only access.
+## Monetization setup still required
 
-## Notes
+The in-game store is implemented but inactive until real product IDs are added. The placeholders are in `src/ReplicatedStorage/MonetizationConfig.lua`:
 
-- The map is authored statically in `default.project.json`, so the floor and city geometry exist even if a gameplay script later has a runtime error.
-- DataStore calls are server-side and wrapped in `pcall`. When loading fails, the session stays playable but saving is skipped to avoid overwriting existing progress.
-- Test with a separate test experience before enabling public access or making major live changes.
+- `GamePasses.VIP`: create a one-time VIP Pass. The current VIP benefit is a 20% cash bonus on patrol rewards.
+- `DeveloperProducts.Cash2500`: create a repeatable 2,500 cash product.
+- `DeveloperProducts.Cash10000`: create a repeatable 10,000 cash product.
+
+Create the items under Creator Dashboard → Monetization, copy each real ID, and replace the corresponding zero in `MonetizationConfig.lua`. Do not invent IDs or set a product ID until the dashboard item exists. Developer product receipts are acknowledged only after the server successfully updates the player's persistent profile.
+
+## Release requirements outside the repository
+
+- Rename the Experience separately in Creator Dashboard; place publishing does not change the Experience's display name.
+- Set Manage Audience to Public if the experience is intended for all eligible players. The repository cannot change account-level publishing eligibility or audience settings.
+- Complete the Roblox Content Maturity / IARC questionnaire accurately.
+- Create a proper game icon and thumbnails in Creator Dashboard.
+- Test the current release in the Roblox client on mobile before advertising or charging for access.
+
+## Important limitations
+
+This repository currently delivers a stylized block-built starter city and a functional patrol progression loop. It is not yet a full-scale simulator: the displayed patrol cars are decorative and do not have driving physics; there is no NPC traffic, arrest system, multiplayer police/civilian roles, crime AI, or detailed mission cinematics. Those should be built and playtested in staged releases rather than advertised as already available.
