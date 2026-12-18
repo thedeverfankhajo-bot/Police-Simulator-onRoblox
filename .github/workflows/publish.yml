@@ -1,0 +1,98 @@
+name: Publish to Roblox
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_publish:
+        description: "This replaces the configured Roblox Place. Choose PUBLISH only after reviewing the README warning."
+        required: true
+        type: choice
+        options:
+          - NO
+          - PUBLISH
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    if: ${{ inputs.confirm_publish == 'PUBLISH' }}
+    name: Build and publish place
+    runs-on: ubuntu-latest
+    env:
+      ROBLOX_PLACE_ID: "123199887098670"
+      ROBLOX_API_KEY: ${{ secrets.ROBLOX_API_KEY }}
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v6
+
+      - name: Install Rojo
+        uses: paradoxum-games/setup-rokit@v3
+        with:
+          cache: true
+
+      - name: Build place file
+        run: |
+          mkdir -p build
+          rojo build default.project.json --output build/PoliceSimulator.rbxlx
+
+      - name: Upload place to Roblox
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          if [ -z "${ROBLOX_API_KEY:-}" ]; then
+            echo "Missing repository secret: ROBLOX_API_KEY"
+            exit 1
+          fi
+
+          response_file="$(mktemp)"
+          http_code="$(curl --silent --show-error \
+            --output "$response_file" \
+            --write-out "%{http_code}" \
+            --request PATCH "https://apis.roblox.com/assets/v1/assets/${ROBLOX_PLACE_ID}" \
+            --header "x-api-key: ${ROBLOX_API_KEY}" \
+            --form "request={\"assetId\":${ROBLOX_PLACE_ID},\"assetType\":\"Place\",\"published\":true}" \
+            --form "fileContent=@build/PoliceSimulator.rbxlx;type=application/xml")"
+
+          if [ "$http_code" -lt 200 ] || [ "$http_code" -ge 300 ]; then
+            echo "Roblox upload failed with HTTP $http_code"
+            cat "$response_file"
+            exit 1
+          fi
+
+          operation_path="$(jq -er '.path' "$response_file")"
+          echo "Roblox accepted the upload. Waiting for operation: $operation_path"
+
+          for attempt in $(seq 1 24); do
+            operation_json="$(curl --fail --silent --show-error \
+              --header "x-api-key: ${ROBLOX_API_KEY}" \
+              "https://apis.roblox.com/assets/v1/${operation_path}")"
+
+            done_value="$(jq -r '.done // false' <<< "$operation_json")"
+            if [ "$done_value" = "true" ]; then
+              if jq -e '.error != null' >/dev/null <<< "$operation_json"; then
+                echo "Roblox reported a publish error:"
+                jq '.error' <<< "$operation_json"
+                exit 1
+              fi
+
+              published="$(jq -r '.response.isPublished // false' <<< "$operation_json")"
+              revision="$(jq -r '.response.revisionId // "unknown"' <<< "$operation_json")"
+              if [ "$published" != "true" ]; then
+                echo "Roblox completed the operation but did not confirm publication."
+                jq . <<< "$operation_json"
+                exit 1
+              fi
+
+              echo "Publish successful. Roblox place revision: $revision"
+              exit 0
+            fi
+
+            echo "Publish still processing (attempt $attempt/24)..."
+            sleep 5
+          done
+
+          echo "Timed out waiting for Roblox to finish publishing."
+          exit 1
