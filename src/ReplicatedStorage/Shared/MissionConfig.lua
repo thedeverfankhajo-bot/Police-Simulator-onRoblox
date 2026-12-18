@@ -34,7 +34,7 @@ local MissionConfig = {
         CooldownSeconds = 600,
     },
     Profile = {
-        SchemaVersion = 3,
+        SchemaVersion = 4,
         SessionLockSeconds = 300,
     },
 }
