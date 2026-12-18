@@ -155,8 +155,12 @@ local function updateProfileAtomically(player, transform, timeout)
         player:SetAttribute("ProfileReady", false)
         player:SetAttribute("SaveStatus", "LOCKED")
         notify(player, "Your profile session moved to another server. Progression is paused to protect your saved data.")
-    else
+    elseif status ~= "BUSY" then
+        -- Never apply a stale cloud snapshot after a write failure. Keep this
+        -- session playable, but switch it to memory-only mode until rejoin.
+        dataLoaded[player] = false
         player:SetAttribute("SaveStatus", "SESSION")
+        notify(player, "Cloud saving is unavailable. This session is temporary and will not overwrite your saved profile.")
     end
     return nil, status, detail
 end
@@ -189,12 +193,12 @@ local function addReward(player, cash, xp, missionId, patrolIncrement)
         if profile then
             return awardedCash
         end
-        if status == "LOCK_LOST" then
+        if status == "LOCK_LOST" or status == "BUSY" then
             return nil
         end
-        -- A transient cloud failure falls back to this session only. Autosave
-        -- will retry the absolute snapshot; the operation token prevents a
-        -- repeated grant if the original UpdateAsync actually committed.
+        -- A write failure switches the session to memory-only mode before
+        -- this temporary reward is applied, so a stale cloud snapshot cannot
+        -- subsequently overwrite it.
     end
 
     stats.Cash.Value = math.clamp(stats.Cash.Value + awardedCash, 0, 1000000000)
@@ -328,7 +332,9 @@ local function savePlayer(player, waitForLock, releaseLock)
     end
 
     warn("Save failed for " .. player.UserId .. ": " .. tostring(detail or status))
+    dataLoaded[player] = false
     player:SetAttribute("SaveStatus", "SESSION")
+    notify(player, "Cloud saving failed. This session is temporary; your last confirmed cloud save remains protected.")
     return false
 end
 
