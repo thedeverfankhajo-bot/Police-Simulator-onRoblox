@@ -13,6 +13,8 @@ SERVER_PATH = ROOT / "src" / "ServerScriptService" / "PoliceSimulator.server.lua
 PROFILE_STORE_PATH = ROOT / "src" / "ServerScriptService" / "Services" / "ProfileStore.lua"
 MISSION_CONFIG_PATH = ROOT / "src" / "ReplicatedStorage" / "Shared" / "MissionConfig.lua"
 MONETIZATION_PATH = ROOT / "src" / "ReplicatedStorage" / "MonetizationConfig.lua"
+TEST_PATH = ROOT / "tests" / "ProfileStore.spec.lua"
+BUILD_PATH = ROOT / ".github" / "workflows" / "build.yml"
 
 
 def require(condition: bool, message: str) -> None:
@@ -88,7 +90,16 @@ def main() -> None:
     require("SessionLockToken" in profile and "UpdateAsync" in profile, "session lock implementation is missing")
     require("MAX_TIMESTAMP = 10000000000" in profile and "boundedTimestamp(raw.SessionLockExpiresAt" in profile, "timestamp bounds must support current Unix time")
     require("profile.LastDailyClaim = boundedTimestamp" in profile, "daily-reward timestamps must not be clamped as currency")
-    require(server.count("local function waitForDataLock") == 1, "duplicate profile lock helper declaration")
+    require("SchemaVersion = 4" in profile and "SchemaVersion = 4" in mission, "profile schema v4 is not consistently declared")
+    require("ProcessedMissionRewards" in profile and "MAX_PROCESSED_MISSIONS = 128" in profile, "bounded mission reward idempotency is missing")
+    require("LastSupportCallId" in profile and "LastSupportCallId" in server, "support-call idempotency is missing")
+    require(server.count("local function acquireProfileOperation") == 1, "profile operation mutex is missing or duplicated")
+    require(server.count("local function updateProfileAtomically") == 1, "atomic profile mutation helper is missing or duplicated")
+    require(server.count("saving[player] = true") == 1, "profile operation lock must have one acquisition point")
+    require("waitForDataLock" not in server, "non-atomic wait-then-lock helper must not be used")
+    require("ProcessedMissionRewards[missionId]" in server, "patrol reward idempotency is not enforced")
+    require(TEST_PATH.is_file(), "ProfileStore regression tests are missing")
+    require("Build place" in BUILD_PATH.read_text(encoding="utf-8"), "Rojo build step is missing")
     require("CooldownSeconds = 600" in mission, "support-call cooldown config is missing")
     require("Checkpoint11" in mission and "Checkpoint13" in mission, "patrol route config is incomplete")
 
