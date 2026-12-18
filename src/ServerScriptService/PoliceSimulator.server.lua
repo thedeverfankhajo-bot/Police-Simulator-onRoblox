@@ -408,7 +408,27 @@ local function handleCheckpoint(player, routeIndex)
     state.routeIndex += 1
     if state.routeIndex > #ROUTE then
         local bonus = player:GetAttribute("HasRadioUpgrade") and 180 or 140
-        local actualBonus = addReward(player, bonus, 65) or bonus
+        local bonusXP = 65
+
+        -- Optional side objectives pay only when the player completes the full patrol.
+        -- This prevents farming rewards by starting/ending shifts at the station.
+        if state.trainingComplete then
+            bonusXP += 25
+        end
+        if state.evidenceCollected then
+            bonus += 30
+            bonusXP += 10
+        end
+        if state.evidenceReviewed then
+            bonus += 60
+            bonusXP += 20
+        end
+        if state.suspectResolved then
+            bonus += 125
+            bonusXP += 55
+        end
+
+        local actualBonus = addReward(player, bonus, bonusXP) or bonus
         local stats = getStats(player)
         if stats and stats.Patrols then
             stats.Patrols.Value = math.clamp(stats.Patrols.Value + 1, 0, 1000000000)
@@ -416,7 +436,7 @@ local function handleCheckpoint(player, routeIndex)
         player:SetAttribute("OnDuty", false)
         state.routeIndex = 1
         player:SetAttribute("Objective", "Patrol complete! Report to Dispatch to start another shift.")
-        notify(player, "Patrol complete! Bonus: +$" .. actualBonus .. " and +65 XP.")
+        notify(player, "Patrol complete! Bonus: +$" .. actualBonus .. " and +" .. bonusXP .. " XP, including verified side objectives.")
         task.spawn(savePlayer, player, true)
     else
         player:SetAttribute("Objective", "Route " .. state.routeIndex .. "/3: check in at " .. ROUTE[state.routeIndex].label .. ".")
@@ -589,8 +609,7 @@ makePrompt(briefing, "Complete briefing", "Officer Training", function(player)
         return
     end
     state.trainingComplete = true
-    addReward(player, 0, 25)
-    notify(player, "Briefing completed. +25 XP. Follow dispatch procedure and verify each stop.")
+    notify(player, "Briefing completed. Your patrol completion bonus is now eligible for +25 XP.")
 end, 0.8, "OFFICER BRIEFING • REVIEW PROCEDURES")
 
 local evidenceCabinet = findMapPart("EvidenceCabinet1")
@@ -605,8 +624,7 @@ makePrompt(evidenceCabinet, "Collect case evidence", "Evidence Room", function(p
         return
     end
     state.evidenceCollected = true
-    local cash = addReward(player, 45, 20) or 45
-    notify(player, "Case evidence secured. +$" .. cash .. " and +20 XP.")
+    notify(player, "Case evidence secured. Complete the full patrol to receive the evidence bonus.")
 end, 1, "EVIDENCE ROOM • COLLECT CASE FILE")
 
 local evidenceReview = findMapPart("EvidenceCabinet2")
@@ -625,8 +643,7 @@ makePrompt(evidenceReview, "Log evidence", "Evidence Registry", function(player)
         return
     end
     state.evidenceReviewed = true
-    local cash = addReward(player, 45, 20) or 45
-    notify(player, "Evidence logged correctly. +$" .. cash .. " and +20 XP.")
+    notify(player, "Evidence logged correctly. Complete the full patrol to receive the case-file bonus.")
 end, 1, "EVIDENCE REGISTRY • LOG CASE FILE")
 
 local detainPoint = findMapPart("SuspectDetainPoint")
@@ -641,8 +658,7 @@ makePrompt(detainPoint, "Secure suspect", "Incident Scene", function(player)
         return
     end
     state.suspectResolved = true
-    local cash = addReward(player, 125, 55) or 125
-    notify(player, "Incident resolved. Suspect secured without force. +$" .. cash .. " and +55 XP.")
+    notify(player, "Incident resolved. Suspect secured without force. Complete the patrol to receive the incident bonus.")
 end, 1.2, "ACTIVE INCIDENT • SECURE SUSPECT")
 
 local dailyStand = findMapPart("DailyRewardStand")
