@@ -349,8 +349,14 @@ Players.PlayerRemoving:Connect(function(player)
     savePlayer(player)
     sessions[player] = nil
     dataLoaded[player] = nil
-    promptCooldowns[player] = nil
     supportCooldowns[player] = nil
+
+    local prefix = tostring(player.UserId) .. ":"
+    for key in pairs(promptCooldowns) do
+        if string.sub(key, 1, #prefix) == prefix then
+            promptCooldowns[key] = nil
+        end
+    end
 end)
 
 task.spawn(function()
