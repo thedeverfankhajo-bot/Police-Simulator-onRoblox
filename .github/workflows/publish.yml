@@ -61,7 +61,10 @@ jobs:
           grep -q "PoliceCity" build/MetroPoliceCity.rbxlx
           grep -q "PoliceStationSpawn" build/MetroPoliceCity.rbxlx
           grep -q "PoliceHeadquarters" build/MetroPoliceCity.rbxlx
-          echo "Static map and spawn point are present in the built place."
+          grep -q "DailyRewardStand" build/MetroPoliceCity.rbxlx
+          grep -q "SuspectDetainPoint" build/MetroPoliceCity.rbxlx
+          grep -q "EvidenceCabinet1" build/MetroPoliceCity.rbxlx
+          echo "Static map, safe spawn, daily reward, evidence and incident points are present."
 
       - name: Upload place to Roblox
         shell: bash
