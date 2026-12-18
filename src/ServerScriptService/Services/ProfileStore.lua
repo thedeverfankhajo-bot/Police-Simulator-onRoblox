@@ -36,6 +36,7 @@ local function normalizeProfile(raw: any): {[string]: any}
         RadioUpgrade = raw.RadioUpgrade == true,
         LastDailyClaim = 0,
         LastSupportCallAt = boundedTimestamp(raw.LastSupportCallAt, 0),
+        LastSupportCallId = type(raw.LastSupportCallId) == "string" and #raw.LastSupportCallId <= 64 and raw.LastSupportCallId or nil,
         ProcessedReceipts = {},
         ProcessedMissionRewards = {},
         SchemaVersion = 4,
