@@ -2,13 +2,13 @@
 -- Executable Luau regression tests for ProfileStore.
 -- Run with: luau tests/ProfileStore.spec.lua
 
-task = {
-    wait = function(_seconds)
-        -- Deterministic retries: no wall-clock delay in this test.
-    end,
-}
-
 local ProfileStore = require("../src/ServerScriptService/Services/ProfileStore")
+
+local function createProfileStore(fakeStore: any, httpService: any, serverId: string)
+    return ProfileStore.new(fakeStore, httpService, serverId, 300, function(_seconds)
+        -- Deterministic retries: no wall-clock delay in this test.
+    end)
+end
 
 local function expect(condition: boolean, message: string)
     if not condition then
@@ -81,8 +81,8 @@ end
 do
     local fakeStore = newFakeStore()
     local httpService = newHttpService()
-    local serverA = ProfileStore.new(fakeStore, httpService, "server-A", 300)
-    local serverB = ProfileStore.new(fakeStore, httpService, "server-B", 300)
+    local serverA = createProfileStore(fakeStore, httpService, "server-A")
+    local serverB = createProfileStore(fakeStore, httpService, "server-B")
 
     local profile, token = serverA:Load(12345)
     expect(profile ~= nil and token ~= nil, "first server acquires a profile")
@@ -105,7 +105,7 @@ end
 -- An ambiguous DataStore response must not duplicate a mission reward.
 do
     local fakeStore = newFakeStore()
-    local profileStore = ProfileStore.new(fakeStore, newHttpService(), "server-retry", 300)
+    local profileStore = createProfileStore(fakeStore, newHttpService(), "server-retry")
     local profile, token = profileStore:Load(67890)
     expect(profile ~= nil and token ~= nil, "retry test profile loads")
 
@@ -132,8 +132,8 @@ end
 do
     local fakeStore = newFakeStore()
     local httpService = newHttpService()
-    local oldServer = ProfileStore.new(fakeStore, httpService, "server-old", 300)
-    local newServer = ProfileStore.new(fakeStore, httpService, "server-new", 300)
+    local oldServer = createProfileStore(fakeStore, httpService, "server-old")
+    local newServer = createProfileStore(fakeStore, httpService, "server-new")
     local oldProfile, oldToken = oldServer:Load(99901)
     expect(oldProfile ~= nil and oldToken ~= nil, "old server acquires test profile")
 
