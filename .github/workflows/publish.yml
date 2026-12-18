@@ -32,6 +32,24 @@ jobs:
         with:
           cache: true
 
+      - name: Install Luau compiler
+        run: |
+          curl --fail --location --retry 3 \
+            https://github.com/luau-lang/luau/releases/download/0.750/luau-ubuntu.zip \
+            --output /tmp/luau-ubuntu.zip
+          mkdir -p /tmp/luau
+          unzip -q /tmp/luau-ubuntu.zip -d /tmp/luau
+          test -f /tmp/luau/luau-compile
+          chmod +x /tmp/luau/luau-compile
+
+      - name: Compile-check every Luau script
+        shell: bash
+        run: |
+          while IFS= read -r -d '' script; do
+            echo "Checking $script"
+            /tmp/luau/luau-compile "$script" >/dev/null
+          done < <(find src -type f -name '*.lua' -print0)
+
       - name: Build place file
         run: |
           mkdir -p build
